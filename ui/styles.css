@@ -279,7 +279,7 @@ html, body {
    sequence breaks above it) reads as dimmer/grayer than the portion that can actually be
    picked up - same drop-shadow, just darker and a little desaturated. */
 .card.notMovable .cardArt {
-  filter: brightness(0.55) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 
 #stock .card { cursor: pointer; }
