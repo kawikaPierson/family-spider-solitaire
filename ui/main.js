@@ -430,57 +430,93 @@ function renderBoard() {
 // there's no reason to spread face-up cards out any further even if space allows it.
 const FACE_DOWN_DEFAULT_FRACTION = 0.157;
 const FACE_UP_DEFAULT_FRACTION = 0.343;
-const FACE_UP_MIN_LEGIBLE_FRACTION = 0.22; // floor that still shows a full rank+suit corner
+// The ONE gap this never compresses past, short of the absolute last resort below: the top
+// card of a movable run - the card whose rank+suit you actually need to read to know what
+// you'd be picking up - must always show a full corner. Cards between that top card and the
+// exposed bottom one don't individually need to stay legible (the run's own order already
+// implies their identity), so they get a much looser floor and absorb compression first.
+const FACE_UP_MIN_LEGIBLE_FRACTION = 0.22;
+const FACE_UP_INTERIOR_MIN_FRACTION = 0.08;
 const FACE_DOWN_MIN_FRACTION = 0.05; // identity doesn't matter face-down - just presence/count
 const HARD_FLOOR_PX = 5; // absolute last resort, only to dodge literal offscreen overflow
 
+// The index of the first card in a column's actual movable run - distinct from just "the
+// first face-up card", since face-up cards higher up can be stranded above a broken
+// sequence and aren't part of what you could actually pick up (see the "notMovable" dimming
+// in buildCardElement, which uses this same check). Every suffix of the real run is itself
+// a valid pickup, so the first index isPickupStart agrees with is the run's own top card.
+function movableRunStartIndex(columnIndex, column) {
+  for (let i = 0; i < column.length; i++) {
+    if (isPickupStart(gameState, columnIndex, i)) return i;
+  }
+  return column.length;
+}
+
 // A column's face-down cards are always a contiguous prefix (the invariant the engine
-// itself maintains) - this just finds where that prefix ends.
-function countStepTypes(column) {
+// itself maintains) - this just finds where that prefix ends. hasTopGap is false when the
+// movable run is just the one exposed card by itself - nothing covers it, so there's no
+// "top of run" gap to protect at all.
+function countStepTypes(column, runStartIndex) {
   const faceDownCount = column.findIndex((card) => card.faceUp);
   const fd = faceDownCount < 0 ? 0 : faceDownCount;
   const fu = Math.max(0, column.length - 1 - fd);
-  return { fd, fu };
+  const hasTopGap = runStartIndex < column.length - 1;
+  const interiorFu = hasTopGap ? fu - 1 : fu;
+  return { fd, hasTopGap, interiorFu };
 }
 
 // The priority cascade this column's spacing follows, in order:
-// 1. At full default spacing for both kinds of step, does it already fit? Use that.
+// 1. At full default spacing for every kind of step, does it already fit? Use that.
 // 2. Keep face-up at its default (maximize it) and let face-down absorb the compression,
 //    down to (but not below) face-down's own minimum sliver - identity doesn't matter on a
 //    hidden card, only that it's there, so it's the first and cheapest thing to compress.
-// 3. Face-down is maxed out; now compress face-up too, down to (but not below) the
-//    legibility floor that still shows a full rank+suit.
-// 4. Only if even that floor doesn't fit: breach it, rather than let the column run off
-//    the bottom of the screen - but never below a tiny absolute floor, where the column
-//    just accepts a bit of scrolling instead of degenerating further.
-function computeColumnSteps(column, cardHeight, availableExtra) {
-  const { fd, fu } = countStepTypes(column);
+// 3. Face-down is maxed out; compress the run's INTERIOR face-up gaps next, well below the
+//    legibility floor if needed, before ever touching the gap that exposes the run's own
+//    top card.
+// 4. Interior is maxed out too; only now compress the top-of-run gap, down to (but not
+//    below) the legibility floor that still shows a full rank+suit corner.
+// 5. Only if even that floor doesn't fit: breach it, rather than let the column run off the
+//    bottom of the screen - but never below a tiny absolute floor. Everything else has
+//    already been squeezed to its own minimum first, so this should practically never fire.
+function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
+  const { fd, hasTopGap, interiorFu } = countStepTypes(column, runStartIndex);
+  const topGapCount = hasTopGap ? 1 : 0;
   const faceDownDefault = cardHeight * FACE_DOWN_DEFAULT_FRACTION;
   const faceUpDefault = cardHeight * FACE_UP_DEFAULT_FRACTION;
-  const faceUpMin = cardHeight * FACE_UP_MIN_LEGIBLE_FRACTION;
+  const faceUpTopMin = cardHeight * FACE_UP_MIN_LEGIBLE_FRACTION;
+  const faceUpInteriorMin = cardHeight * FACE_UP_INTERIOR_MIN_FRACTION;
   const faceDownMin = cardHeight * FACE_DOWN_MIN_FRACTION;
 
-  if (fd * faceDownDefault + fu * faceUpDefault <= availableExtra) {
-    return { faceDownStep: faceDownDefault, faceUpStep: faceUpDefault };
+  const allFaceUpAtDefault = (topGapCount + interiorFu) * faceUpDefault;
+
+  if (fd * faceDownDefault + allFaceUpAtDefault <= availableExtra) {
+    return { faceDownStep: faceDownDefault, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
   }
 
   if (fd > 0) {
-    const neededFaceDown = (availableExtra - fu * faceUpDefault) / fd;
+    const neededFaceDown = (availableExtra - allFaceUpAtDefault) / fd;
     if (neededFaceDown >= faceDownMin) {
-      return { faceDownStep: neededFaceDown, faceUpStep: faceUpDefault };
+      return { faceDownStep: neededFaceDown, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
     }
   }
+  const faceDownStep = fd > 0 ? faceDownMin : 0;
 
-  const faceDownStep = faceDownMin;
-  if (fu === 0) {
-    // The exposed card has nothing after it - no face-up step exists to adjust at all.
-    return { faceDownStep, faceUpStep: faceUpDefault };
+  if (interiorFu > 0) {
+    const neededInterior = (availableExtra - fd * faceDownStep - topGapCount * faceUpDefault) / interiorFu;
+    if (neededInterior >= faceUpInteriorMin) {
+      return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep: neededInterior };
+    }
   }
-  const neededFaceUp = (availableExtra - fd * faceDownStep) / fu;
-  if (neededFaceUp >= faceUpMin) {
-    return { faceDownStep, faceUpStep: neededFaceUp };
+  const faceUpInteriorStep = interiorFu > 0 ? faceUpInteriorMin : faceUpDefault;
+
+  if (topGapCount === 0) {
+    return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep };
   }
-  return { faceDownStep, faceUpStep: Math.max(HARD_FLOOR_PX, neededFaceUp) };
+  const neededTop = availableExtra - fd * faceDownStep - interiorFu * faceUpInteriorStep;
+  if (neededTop >= faceUpTopMin) {
+    return { faceDownStep, faceUpTopStep: neededTop, faceUpInteriorStep };
+  }
+  return { faceDownStep, faceUpTopStep: Math.max(HARD_FLOOR_PX, neededTop), faceUpInteriorStep };
 }
 
 // True when the tableau is currently laid out as two rows of five (the portrait default) -
@@ -524,18 +560,26 @@ function applyDynamicOverlap(columnEls) {
 
   columnLayoutMetrics = columnEls.map((columnEl, columnIndex) => {
     const column = gameState.columns[columnIndex];
-    const { faceDownStep, faceUpStep } = computeColumnSteps(column, cardHeight, availableExtra);
+    const runStartIndex = movableRunStartIndex(columnIndex, column);
+    const { faceDownStep, faceUpTopStep, faceUpInteriorStep } = computeColumnSteps(column, cardHeight, availableExtra, runStartIndex);
 
     Array.from(columnEl.children).forEach((cardEl, cardIndex) => {
       if (cardIndex === 0) {
         cardEl.style.marginTop = '0px';
         return;
       }
-      const step = column[cardIndex - 1].faceUp ? faceUpStep : faceDownStep;
+      let step;
+      if (!column[cardIndex - 1].faceUp) {
+        step = faceDownStep;
+      } else if (cardIndex === runStartIndex + 1) {
+        step = faceUpTopStep; // the one gap that exposes the run's own top card
+      } else {
+        step = faceUpInteriorStep;
+      }
       cardEl.style.marginTop = `${step - cardHeight}px`;
     });
 
-    return { cardHeight, faceUpStep, faceDownStep };
+    return { cardHeight, faceUpStep: faceUpTopStep, faceDownStep };
   });
 }
 
@@ -769,19 +813,13 @@ function playHintSequence(moves, index) {
 // Within one column's movable run, every suffix of it is its own legal pickup (a smaller
 // cardIndex moves more of the run; a larger one peels off only its tail) - but picking up
 // anything short of the whole thing splits an already-correctly-sequenced same-suit run in
-// two, leaving part of it behind. That's rarely the move worth demonstrating, so for each
-// source column this keeps only its smallest legal cardIndex (the biggest intact chunk that
-// has anywhere to go) and drops every deeper, more-split alternative. Different destinations
-// for that SAME cardIndex are a real choice, not a split, so all of those are kept.
+// two, leaving part of it behind. Nobody actually wants that demonstrated, even when the
+// full run itself has nowhere to go right now - a move is only kept when there's no deeper
+// valid pickup in the same column, i.e. it's already the top of its run; this never falls
+// back to showing a split as a consolation. Different destinations for one qualifying
+// cardIndex are a real choice, not a split, so all of those are kept.
 function filterHintMoves(moves) {
-  const shallowestCardIndexByColumn = new Map();
-  for (const move of moves) {
-    const current = shallowestCardIndexByColumn.get(move.from);
-    if (current === undefined || move.cardIndex < current) {
-      shallowestCardIndexByColumn.set(move.from, move.cardIndex);
-    }
-  }
-  return moves.filter((move) => move.cardIndex === shallowestCardIndexByColumn.get(move.from));
+  return moves.filter((move) => move.cardIndex === 0 || !isPickupStart(gameState, move.from, move.cardIndex - 1));
 }
 
 function showHint() {
