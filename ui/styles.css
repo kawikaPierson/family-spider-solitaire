@@ -145,12 +145,19 @@ html, body {
    renderStock() wipes and rebuilds #stock's own contents on every render. */
 #dealLabel {
   position: absolute;
-  /* Right-justified near the stock's own right edge - the stable one, since renderStock()
-     fans every remaining-deal layer out LEFTWARD from the frontmost (rightmost) layer, so
-     this position never shifts as the pile depletes. */
-  right: 8%;
+  /* Spans the full width and right-aligns its own text, rather than sizing the box to the
+     text and offsetting it (shrink-to-fit width is ambiguous/inconsistent there) - this way
+     the text's own right edge is unambiguously "box's right edge minus padding-right",
+     regardless of how wide the text itself is.
+     Anchored near the stock's own right edge - the stable one, since renderStock() fans
+     every remaining-deal layer out LEFTWARD from the frontmost (rightmost) layer, so this
+     position never shifts as the pile depletes. */
+  left: 0;
+  right: 0;
   top: 50%;
   transform: translateY(-50%);
+  text-align: right;
+  padding-right: 10%;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
