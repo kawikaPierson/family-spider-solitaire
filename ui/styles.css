@@ -293,7 +293,7 @@ html, body {
      narrow portrait phone need to shrink this for different reasons, so both get checked. */
   width: clamp(56px, min(16vw, 20vh), 112px);
   height: clamp(56px, min(16vw, 20vh), 112px);
-  border-radius: 50%;
+  border-radius: 22%;
   border: none;
   background: var(--brass);
   color: var(--felt-deep);
