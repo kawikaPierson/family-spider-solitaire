@@ -24,13 +24,6 @@
       <button id="newGameButton">New Game</button>
       <button id="restartButton">Restart</button>
       <button id="settingsButton" aria-haspopup="true" aria-expanded="false">Settings</button>
-      <label>Suits
-        <select id="suitCountSelect">
-          <option value="1">1</option>
-          <option value="2">2</option>
-          <option value="4">4</option>
-        </select>
-      </label>
     </div>
     <div class="topBarGroup topBarCenter">
       <div id="stockRow">
@@ -80,6 +73,21 @@
       </label>
     </section>
 
+    <section>
+      <h3>Gameplay</h3>
+      <label class="settingsRow">Suits
+        <select id="suitCountSelect">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="4">4</option>
+        </select>
+      </label>
+      <label class="checkboxRow">
+        <input type="checkbox" id="allowEmptyDealCheckbox" class="bigCheckbox">
+        Allow dealing onto an empty column
+      </label>
+    </section>
+
     <section id="hotkeysSection">
       <h3>Hotkeys</h3>
       <div class="settingsRow">
@@ -95,10 +103,6 @@
 
     <section class="checkboxSection">
       <h3>Options</h3>
-      <label class="checkboxRow">
-        <input type="checkbox" id="allowEmptyDealCheckbox" class="bigCheckbox">
-        Allow dealing onto an empty column
-      </label>
       <label class="checkboxRow">
         <input type="checkbox" id="portraitSingleRowCheckbox" class="bigCheckbox">
         In portrait mode, only use one row
