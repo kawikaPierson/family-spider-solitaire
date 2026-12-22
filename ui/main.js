@@ -977,7 +977,10 @@ function filterHintMoves(moves) {
 function showHint() {
   if (hintAnimating) return; // a sequence is already playing - let it finish
   const moves = filterHintMoves(legalMoves(gameState).filter((m) => m.type === 'move'));
-  if (moves.length === 0) return; // genuinely nothing to demonstrate right now
+  if (moves.length === 0) {
+    flashNoMove(document.getElementById('hintButton'));
+    return; // genuinely nothing to demonstrate right now
+  }
   hintAnimating = true;
   hintCancelled = false;
   playHintSequence(moves, 0);
