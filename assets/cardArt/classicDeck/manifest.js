@@ -12,3 +12,14 @@ export function classicDeckFilename(rank, suit) {
   if (!rankToken) throw new Error(`Unknown rank: ${rank}`);
   return `${rankToken}_of_${suit}.svg`;
 }
+
+// Every court rank, plus the ace of spades, ships an alternate `*2.svg` illustration from
+// the same source (see README.md) - this is what the "Classic Faces" appearance option uses
+// instead of the default art everything else here renders.
+const ALTERNATE_RANKS = new Set([11, 12, 13]);
+
+export function classicFacesDeckFilename(rank, suit) {
+  const base = classicDeckFilename(rank, suit);
+  const hasAlternate = ALTERNATE_RANKS.has(rank) || (rank === 1 && suit === 'spades');
+  return hasAlternate ? base.replace('.svg', '2.svg') : base;
+}

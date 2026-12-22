@@ -2,7 +2,7 @@
 // filename conventions (the original public-domain deck spells out "ace_of_spades.svg";
 // the newer original decks use short tokens like "AS.svg") - each entry carries its own
 // `filename(rank, suit)` function so callers never need to know which convention applies.
-import { classicDeckFilename } from './classicDeck/manifest.js';
+import { classicDeckFilename, classicFacesDeckFilename } from './classicDeck/manifest.js';
 
 const RANK_TOKEN = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' };
 const SUIT_TOKEN = { spades: 'S', hearts: 'H', diamonds: 'D', clubs: 'C' };
@@ -20,6 +20,13 @@ export const FACE_DECKS = [
     theme: 'light',
     baseDir: 'assets/cardArt/classicDeck',
     filename: classicDeckFilename,
+  },
+  {
+    id: 'classicFaces',
+    label: 'Classic Faces',
+    theme: 'light',
+    baseDir: 'assets/cardArt/classicDeck',
+    filename: classicFacesDeckFilename,
   },
   {
     id: 'aiClassic',
