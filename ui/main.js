@@ -35,6 +35,8 @@ function prefersReducedMotion() {
 }
 let columnLayoutMetrics = []; // per-column faceUpTopStep, refreshed each render; hints reuse it to land precisely
 let hintAnimating = false; // true while a Hint sequence is playing through its moves
+let hintCancelled = false; // set by cancelHintSequence; in-flight timers check this before continuing to the next move
+let hintCleanupCurrent = null; // restores whatever the in-flight demo currently has mid-flight (ghost/hidden cards/flash classes)
 
 const boardEl = document.getElementById('board');
 const stockEl = document.getElementById('stock');
@@ -791,6 +793,18 @@ function computeHintTargetPosition(toColumn) {
   return { left: lastCardRect.left, top: lastCardRect.top + columnLayoutMetrics[toColumn] };
 }
 
+// Stops a Hint sequence the instant the player starts interacting with the board (see
+// onBoardPointerDown) - immediately restores whatever the in-flight demo currently has
+// mid-flight (a ghost, hidden cards, a flash class), rather than leaving it to its own
+// timers, and flags hintCancelled so those timers no-op instead of continuing the chain.
+function cancelHintSequence() {
+  if (!hintAnimating) return;
+  hintCancelled = true;
+  hintAnimating = false;
+  hintCleanupCurrent?.();
+  hintCleanupCurrent = null;
+}
+
 // Demonstrates one move (there and back), then calls onDone - the caller chains these to
 // play a whole list in sequence.
 function animateHintMove(move, onDone) {
@@ -803,9 +817,14 @@ function animateHintMove(move, onDone) {
     const destColumnEl = boardEl.querySelector(`.column[data-column="${move.to}"]`);
     cardElements.forEach((el) => el.classList.add('hintFlash'));
     destColumnEl.classList.add('hintFlash');
-    setTimeout(() => {
+    hintCleanupCurrent = () => {
       cardElements.forEach((el) => el.classList.remove('hintFlash'));
       destColumnEl.classList.remove('hintFlash');
+    };
+    setTimeout(() => {
+      if (hintCancelled) return;
+      hintCleanupCurrent();
+      hintCleanupCurrent = null;
       onDone();
     }, HINT_REDUCED_MOTION_FLASH_MS);
     return;
@@ -813,28 +832,36 @@ function animateHintMove(move, onDone) {
 
   const { ghost } = buildDragGhost(cardElements, { clientX: startRect.left, clientY: startRect.top });
   cardElements.forEach((el) => { el.style.visibility = 'hidden'; });
+  hintCleanupCurrent = () => {
+    ghost.remove();
+    cardElements.forEach((el) => { el.style.visibility = ''; });
+  };
   ghost.style.left = `${startRect.left}px`;
   ghost.style.top = `${startRect.top}px`;
   ghost.getBoundingClientRect(); // force the "from" position to commit before the transition starts below
   const target = computeHintTargetPosition(move.to);
 
   requestAnimationFrame(() => {
+    if (hintCancelled) return;
     ghost.style.transition = `left ${HINT_TRAVEL_MS}ms ease-in-out, top ${HINT_TRAVEL_MS}ms ease-in-out`;
     ghost.style.left = `${target.left}px`;
     ghost.style.top = `${target.top}px`;
   });
   setTimeout(() => {
+    if (hintCancelled) return;
     ghost.style.left = `${startRect.left}px`;
     ghost.style.top = `${startRect.top}px`;
     setTimeout(() => {
-      ghost.remove();
-      cardElements.forEach((el) => { el.style.visibility = ''; });
+      if (hintCancelled) return;
+      hintCleanupCurrent();
+      hintCleanupCurrent = null;
       onDone();
     }, HINT_TRAVEL_MS);
   }, HINT_TRAVEL_MS + HINT_HOLD_MS);
 }
 
 function playHintSequence(moves, index) {
+  if (hintCancelled) return;
   if (index >= moves.length) {
     hintAnimating = false;
     return;
@@ -855,6 +882,7 @@ function showHint() {
   const moves = filterHintMoves(legalMoves(gameState).filter((m) => m.type === 'move'));
   if (moves.length === 0) return; // genuinely nothing to demonstrate right now
   hintAnimating = true;
+  hintCancelled = false;
   playHintSequence(moves, 0);
 }
 
@@ -902,6 +930,8 @@ function onBoardPointerDown(event) {
   const cardEl = event.target.closest('.card');
   const columnEl = event.target.closest('.column');
   if (!columnEl) return;
+
+  cancelHintSequence(); // the player is interacting with the board now - the demo's done its job
 
   const column = Number(columnEl.dataset.column);
   const cardIndex = cardEl ? Number(cardEl.dataset.cardIndex) : null;
