@@ -42,6 +42,11 @@ html, body {
      (like the Undo button) pinned to the right edge gets unreliable on mobile browsers
      once the page can scroll sideways, so this is a hard backstop, not just tidiness. */
   overflow-x: hidden;
+  /* Without this, swiping down from the top of the page on mobile triggers the browser's
+     native pull-to-refresh - which reloads the page and loses the game in progress (there's
+     no save-game persistence across a reload). This tells the browser an overscroll here is
+     just overscroll, never a refresh gesture. */
+  overscroll-behavior-y: contain;
 }
 
 #board, #stock {

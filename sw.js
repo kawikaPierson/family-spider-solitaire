@@ -1,6 +1,14 @@
 // Classic (non-module) service worker, deliberately - module-type service workers aren't
 // reliably supported across Android/iOS/Windows browsers yet, and importScripts() gives the
 // same "pull in the generated asset list" result without that risk.
+//
+// BUILD_ID below is rewritten in place by scripts/generate-sw-manifest.mjs on every run and
+// otherwise unused - its only job is making sure THIS file's own bytes change whenever
+// precached content changes. The browser's update check does a byte-for-byte comparison of
+// this exact file and nothing else; a change buried only in the imported
+// sw-precache-manifest.js is invisible to that check, so without this, a new version could
+// sit forever undetected no matter how much the precached content changed underneath it.
+const BUILD_ID = '5e14601237c45749';
 importScripts('./sw-precache-manifest.js');
 
 const CACHE_NAME = `spider-precache-${self.PRECACHE_VERSION}`;
