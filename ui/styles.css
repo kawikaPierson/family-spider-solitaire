@@ -133,20 +133,6 @@ html, body {
   aspect-ratio: 112 / 78;
 }
 
-/* In portrait, dock the stock pile at the bottom of the screen alongside Undo/Hint -
-   dealing is frequent, and reaching to the top of a tall phone every time is a real cost.
-   Pulling #stockRow out of the top bar's flow (position: fixed) leaves an empty center
-   group up there, which just collapses to nothing - harmless. */
-@media (orientation: portrait) {
-  #stockRow {
-    position: fixed;
-    left: 50%;
-    bottom: clamp(0.5rem, 2vh, 1.25rem);
-    transform: translateX(-50%);
-    z-index: 40;
-  }
-}
-
 /* Each remaining-deal layer stacks directly on top of the others (position: absolute takes
    it out of normal flow) with only a small transform offset distinguishing them, rather
    than stacking vertically in the box model like a tableau column would. */
@@ -172,6 +158,13 @@ html, body {
 .status.won { color: #f6d87a; font-weight: 700; }
 .status.stuck { color: #e8a56b; }
 
+/* Landscape has height to spare nowhere - the status bar's own vertical padding/min-height
+   (there mainly to hold its place even when empty) reads as pure wasted space above the
+   tableau there, unlike portrait/landscape-with-room where it's fine. Cut to a fifth. */
+@media (orientation: landscape) {
+  .status { padding-top: 0.08rem; padding-bottom: 0.08rem; min-height: 0.28em; }
+}
+
 #board {
   display: grid;
   /* No minimum per column - a hard floor here is exactly what let the board force
@@ -182,6 +175,12 @@ html, body {
   gap: clamp(2px, 1vw, 10px);
   padding: clamp(4px, 1.5vw, 16px);
   align-items: start;
+}
+
+/* Same reasoning as the status bar above: in landscape specifically, the top padding here
+   is the last bit of avoidable space between the top bar and the first row of cards. */
+@media (orientation: landscape) {
+  #board { padding-top: clamp(0.8px, 0.3vw, 3.2px); }
 }
 
 /* Portrait default: 5 columns per row, so the ten .column elements wrap into two rows via
@@ -300,7 +299,7 @@ html, body {
   color: var(--felt-deep);
   font: inherit;
   font-weight: 700;
-  font-size: clamp(1.3rem, min(4vw, 5vh), 2.6rem);
+  font-size: clamp(1.7rem, min(5vw, 6.5vh), 3.1rem);
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
@@ -314,9 +313,9 @@ html, body {
    large primary controls rather than shrinking to match the cramped top bar. */
 @media (orientation: portrait) {
   #undoButton, #hintButton {
-    width: clamp(72px, 20vw, 120px);
-    height: clamp(72px, 20vw, 120px);
-    font-size: clamp(1.6rem, 5vw, 2.8rem);
+    width: clamp(84px, 24vw, 140px);
+    height: clamp(84px, 24vw, 140px);
+    font-size: clamp(2.1rem, 6.5vw, 3.6rem);
   }
 }
 

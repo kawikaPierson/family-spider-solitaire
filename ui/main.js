@@ -478,6 +478,8 @@ function isPortraitTwoRowLayout() {
   return !appearance.portraitSingleRow && window.matchMedia('(orientation: portrait)').matches;
 }
 
+const BOARD_BOTTOM_MARGIN_PX = 16; // a little breathing room above the floating Undo/Hint row
+
 // Applies computeColumnSteps()'s result to every column's actual card spacing. Deliberately
 // computed per column: a long pile compresses on its own, but a short column next to it
 // keeps its normal spacing rather than shrinking just because some other pile is tall.
@@ -489,12 +491,23 @@ function applyDynamicOverlap(columnEls) {
   const cardHeight = columnWidth * (280 / 200);
 
   const boardTop = boardEl.getBoundingClientRect().top;
-  let availableHeight = Math.max(cardHeight, window.innerHeight - boardTop - 16);
+  let availableHeight;
   if (isPortraitTwoRowLayout()) {
-    // Two rows share the same vertical budget - each only gets about half of it, minus
-    // the gap between them.
+    // The row1/row2 boundary is a FIXED point - always exactly halfway between the top of
+    // the tableau and the top of the floating Undo button - rather than wherever row 1's
+    // own content happens to end. Setting the grid's row tracks to that same fixed height
+    // (instead of leaving them to size themselves off content) is what locks it in place;
+    // from there, only each row's own card compression (computeColumnSteps) adapts as its
+    // stacks get longer, never the boundary itself.
+    const undoTop = undoButton.getBoundingClientRect().top;
     const rowGapPx = parseFloat(getComputedStyle(boardEl).rowGap) || 0;
-    availableHeight = Math.max(cardHeight, (availableHeight - rowGapPx) / 2);
+    const totalAvailable = undoTop - boardTop - BOARD_BOTTOM_MARGIN_PX;
+    const half = Math.max(cardHeight, (totalAvailable - rowGapPx) / 2);
+    boardEl.style.gridTemplateRows = `${half}px ${half}px`;
+    availableHeight = half;
+  } else {
+    boardEl.style.gridTemplateRows = '';
+    availableHeight = Math.max(cardHeight, window.innerHeight - boardTop - BOARD_BOTTOM_MARGIN_PX);
   }
   const availableExtra = availableHeight - cardHeight;
 
