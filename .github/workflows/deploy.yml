@@ -22,6 +22,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      # Regenerates sw-precache-manifest.js and stamps service-worker.js's BUILD_ID here,
+      # in CI, rather than trusting that whoever committed last remembered to run this
+      # locally - a missed run would silently ship a cache version that doesn't actually
+      # match what's precached, breaking update detection without any visible error.
+      - run: npm run generate-sw-manifest
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

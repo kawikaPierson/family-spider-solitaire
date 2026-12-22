@@ -32,6 +32,12 @@ const shell = [
   './',
   'index.html',
   'manifest.webmanifest',
+  // The generated manifest itself - index.html loads it directly (so the page can read
+  // PRECACHE_VERSION/PRECACHE_URLS), and that request goes through the service worker's own
+  // fetch handler like any other same-origin GET, so it needs to be precached too or an
+  // offline page load can't resolve it. Deliberately excluded from the hash below - it's
+  // this script's own OUTPUT, so hashing it would be circular.
+  'sw-precache-manifest.js',
   'ui/styles.css',
   'ui/main.js',
   'ui/sound.js',
@@ -83,6 +89,7 @@ const sorted = [...urls].sort();
 // edits the app.
 const hash = createHash('sha256');
 for (const url of sorted) {
+  if (url === 'sw-precache-manifest.js') continue; // this script's own output - hashing it would be circular
   const relPath = url === './' ? 'index.html' : url;
   hash.update(readFileSync(path.join(root, relPath)));
 }

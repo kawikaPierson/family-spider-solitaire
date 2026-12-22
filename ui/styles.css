@@ -30,6 +30,14 @@
 
 * { box-sizing: border-box; }
 
+/* [hidden] in the UA stylesheet and a class selector like .settingsRow are equal
+   specificity, so without this, any element that's both hidden AND has a later
+   display-setting class rule (display:flex, in .settingsRow's case) renders visible
+   regardless of the hidden attribute - exactly what was making updateAvailableRow show
+   unconditionally. !important forces hidden to always win over any component's own
+   display value, which is the whole point of the attribute. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   height: 100%;

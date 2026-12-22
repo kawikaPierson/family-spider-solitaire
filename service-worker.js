@@ -8,7 +8,7 @@
 // this exact file and nothing else; a change buried only in the imported
 // sw-precache-manifest.js is invisible to that check, so without this, a new version could
 // sit forever undetected no matter how much the precached content changed underneath it.
-const BUILD_ID = '70557b537583e89c';
+const BUILD_ID = 'a368eb3b71cd2c36';
 importScripts('./sw-precache-manifest.js');
 
 const CACHE_NAME = `spider-precache-${self.PRECACHE_VERSION}`;
