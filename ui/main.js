@@ -510,15 +510,17 @@ function countStepTypes(column, runStartIndex) {
 // 2. Keep every face-up gap at its default (maximize it) and let face-down absorb the
 //    compression, down to (but not below) face-down's own minimum sliver - identity doesn't
 //    matter on a hidden card, only that it's there, so it's the cheapest thing to compress.
-// 3. Face-down is maxed out; compress the run's INTERIOR face-up gaps too, well below
-//    ordinary legibility if needed - their identity is implied by the run, unlike the top
-//    card's - while the top-of-run gap stays at full default for now.
-// 4. Interior is maxed out too; only now compress the top-of-run gap, down to (but not
-//    below) its own floor - still enough room for a full rank+suit corner.
-// 5. Only if even that doesn't fit: breach the top-of-run floor, rather than let the column
-//    run off the bottom of the screen - but never below a tiny absolute floor. Everything
-//    else has already been squeezed to its own minimum first, so this should practically
-//    never fire.
+// 3. Face-down is maxed out; shrink EVERY face-up gap together, uniformly - top-of-run and
+//    interior cards getting the exact same size - down toward the top card's own floor.
+//    Nothing is singled out yet: the whole run just gets gradually tighter as one.
+// 4. Shrinking uniformly any further would push everything below the top card's floor -
+//    hold the top-of-run gap there permanently from this point on, and let interior cards
+//    keep absorbing compression alone, well below ordinary legibility (their identity is
+//    implied by the run, unlike the top card's).
+// 5. Only if even that doesn't fit: breach the top-of-run floor too, rather than let the
+//    column run off the bottom of the screen - but never below a tiny absolute floor.
+//    Everything else has already been squeezed to its own minimum first, so this should
+//    practically never fire.
 function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
   const { fd, hasTopGap, interiorFu } = countStepTypes(column, runStartIndex);
   const topGapCount = hasTopGap ? 1 : 0;
@@ -527,36 +529,46 @@ function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
   const faceUpInteriorMin = cardHeight * FACE_UP_INTERIOR_MIN_FRACTION;
   const faceUpTopMin = cardHeight * FACE_UP_TOP_MIN_FRACTION;
   const faceDownMin = cardHeight * FACE_DOWN_MIN_FRACTION;
+  const totalFaceUp = topGapCount + interiorFu;
 
-  const allFaceUpAtDefault = (topGapCount + interiorFu) * faceUpDefault;
-
-  if (fd * faceDownDefault + allFaceUpAtDefault <= availableExtra) {
+  if (fd * faceDownDefault + totalFaceUp * faceUpDefault <= availableExtra) {
     return { faceDownStep: faceDownDefault, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
   }
 
   if (fd > 0) {
-    const neededFaceDown = (availableExtra - allFaceUpAtDefault) / fd;
+    const neededFaceDown = (availableExtra - totalFaceUp * faceUpDefault) / fd;
     if (neededFaceDown >= faceDownMin) {
       return { faceDownStep: neededFaceDown, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
     }
   }
   const faceDownStep = fd > 0 ? faceDownMin : 0;
+  const remainingForFaceUp = availableExtra - fd * faceDownStep;
+
+  // A run with nothing to protect (no movable run at all, just a lone exposed card possibly
+  // under some non-movable face-up cards) has no top-of-run floor to respect - just keep
+  // everything uniform all the way down to the looser interior floor instead.
+  const uniformFloor = topGapCount > 0 ? faceUpTopMin : faceUpInteriorMin;
+  if (totalFaceUp > 0) {
+    const neededUniform = remainingForFaceUp / totalFaceUp;
+    if (neededUniform >= uniformFloor) {
+      return { faceDownStep, faceUpTopStep: neededUniform, faceUpInteriorStep: neededUniform };
+    }
+  }
+
+  if (topGapCount === 0) {
+    const neededInterior = interiorFu > 0 ? remainingForFaceUp / interiorFu : faceUpDefault;
+    return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep: Math.max(HARD_FLOOR_PX, neededInterior) };
+  }
 
   if (interiorFu > 0) {
-    const neededInterior = (availableExtra - fd * faceDownStep - topGapCount * faceUpDefault) / interiorFu;
+    const neededInterior = (remainingForFaceUp - faceUpTopMin) / interiorFu;
     if (neededInterior >= faceUpInteriorMin) {
-      return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep: neededInterior };
+      return { faceDownStep, faceUpTopStep: faceUpTopMin, faceUpInteriorStep: neededInterior };
     }
   }
   const faceUpInteriorStep = interiorFu > 0 ? faceUpInteriorMin : faceUpDefault;
 
-  if (topGapCount === 0) {
-    return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep };
-  }
-  const neededTop = availableExtra - fd * faceDownStep - interiorFu * faceUpInteriorStep;
-  if (neededTop >= faceUpTopMin) {
-    return { faceDownStep, faceUpTopStep: neededTop, faceUpInteriorStep };
-  }
+  const neededTop = remainingForFaceUp - interiorFu * faceUpInteriorStep;
   return { faceDownStep, faceUpTopStep: Math.max(HARD_FLOOR_PX, neededTop), faceUpInteriorStep };
 }
 
@@ -1047,7 +1059,11 @@ function onBoardPointerCancel() {
 function openSettings() {
   settingsPanelEl.hidden = false;
   settingsBackdropEl.hidden = false;
-  refreshOfflineStatus(); // cheap to recheck, and this is the one place a player actually looks for it
+  // Cheap to recheck both, and this is the one place a player actually looks for either -
+  // refreshUpdateStatus in particular is what hides a stale "update available" row rather
+  // than leaving it sitting there forever once first shown.
+  refreshOfflineStatus();
+  refreshUpdateStatus();
 }
 
 // Which hotkey action (if any) is currently waiting for its next keypress to rebind to,
@@ -1250,8 +1266,23 @@ async function refreshOfflineStatus() {
   }
   const ready = await checkOfflineReady();
   offlineStatusText.textContent = ready
-    ? 'Offline-ready — everything needed to play is already on this device.'
+    ? 'Offline-ready.'
     : 'Preparing for offline play… (stay online a moment longer)';
+}
+
+// The source of truth for whether the update row should show at all - re-checked fresh
+// every time (not just trusted from whenever it last fired an event), so a stale or already-
+// resolved "update available" state never sits there showing a button with nothing real for
+// it to do.
+async function refreshUpdateStatus() {
+  if (!('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
+  if (registration?.waiting) {
+    showUpdateAvailable(registration.waiting);
+  } else {
+    waitingWorker = null;
+    updateAvailableRow.hidden = true;
+  }
 }
 
 // A new service worker is installed and WAITING, not yet active - see sw.js's own comment
@@ -1308,6 +1339,7 @@ async function onUpdateNowClick() {
       updateNowButton.disabled = false;
       updateNowButton.textContent = 'Update Now';
       offlineStatusText.textContent = 'Update didn’t finish - try closing and reopening the app.';
+      refreshUpdateStatus(); // in case it actually did finish and only the detection missed it
     }
   }, 250);
 }
@@ -1320,11 +1352,9 @@ function registerServiceWorker() {
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register('./sw.js');
-      if (registration.waiting && registration.active) {
-        // A waiting worker already existed before this page even registered - e.g. a
-        // second tab opened after an update downloaded in the first one.
-        showUpdateAvailable(registration.waiting);
-      }
+      // Covers a waiting worker that already existed before this page even registered (a
+      // second tab opened after an update downloaded in the first one).
+      refreshUpdateStatus();
       registration.addEventListener('updatefound', () => {
         const installing = registration.installing;
         if (!installing) return;
