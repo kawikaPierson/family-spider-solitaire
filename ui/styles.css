@@ -135,7 +135,10 @@ html, body {
 #stockRow {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  /* About one character's width - renderStock() fans every layer LEFTWARD from the
+     frontmost (rightmost) one, so the stock's right edge sits in the same place
+     regardless of how many deals remain, and "Deal" can sit right up against it. */
+  gap: 0.2rem;
   cursor: pointer;
 }
 
