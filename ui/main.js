@@ -14,6 +14,10 @@ const DRAG_THRESHOLD_PX = 6;
 let gameState = null;
 let history = [];
 let pendingPointer = null; // tracks one pointerdown-to-pointerup gesture, tap or drag
+// Lets a repeated tap on the card a tap-move just placed cycle through its other legal
+// destinations instead of re-landing on the same "best" one every time. null whenever the
+// last thing that happened wasn't an auto-committed tap move. See handleCardTap.
+let lastAutoMove = null; // { cardId, preMoveState, candidateMoves, moveIndex }
 let hotkeys = { undo: 'u', hint: 'h' };
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
 // current game immediately rather than waiting for the next new game.
@@ -802,6 +806,27 @@ function renderStatus() {
 
 function handleCardTap(columnIndex, cardIndex) {
   if (cardIndex === null) return; // tapped empty space - nothing to pick up
+  const tappedCard = gameState.columns[columnIndex][cardIndex];
+
+  // Re-tapping the exact card a tap-move just placed, when it had more than one legal
+  // destination at the time it was picked up, advances to the next one rather than
+  // re-landing on the same "best" spot every time. The history-top check is what keeps this
+  // from misfiring after anything else happened in between (a drag, a deal, an undo, a new
+  // game) - any of those replace what's on top of history with a different object.
+  if (
+    lastAutoMove &&
+    tappedCard.id === lastAutoMove.cardId &&
+    history[history.length - 1] === lastAutoMove.preMoveState &&
+    lastAutoMove.candidateMoves.length > 1
+  ) {
+    const moveIndex = (lastAutoMove.moveIndex + 1) % lastAutoMove.candidateMoves.length;
+    history.pop(); // drop the move being cycled away from - commitMove below re-pushes the same pre-move state
+    gameState = lastAutoMove.preMoveState;
+    commitMove(lastAutoMove.candidateMoves[moveIndex]);
+    lastAutoMove = { ...lastAutoMove, moveIndex };
+    return;
+  }
+
   const candidateMoves = legalMoves(gameState).filter(
     (m) => m.type === 'move' && m.from === columnIndex && m.cardIndex === cardIndex
   );
@@ -809,7 +834,10 @@ function handleCardTap(columnIndex, cardIndex) {
     flashNoLegalMove(columnIndex, cardIndex); // not a legal pickup, or no legal destination - say so, rather than nothing happening
     return;
   }
-  commitMove(pickBestMove(gameState, candidateMoves));
+  const preMoveState = gameState;
+  const best = pickBestMove(gameState, candidateMoves);
+  commitMove(best);
+  lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves, moveIndex: candidateMoves.indexOf(best) };
 }
 
 // Brief, subtle feedback for a tap that can't go anywhere - a small shake under normal
