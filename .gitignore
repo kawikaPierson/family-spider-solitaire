@@ -1,0 +1,13 @@
+# Dependencies / build output
+node_modules/
+dist/
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Local-only reference material (third-party audio samples, not for redistribution)
+Reference/
+
+# Local Claude Code state
+.claude/
