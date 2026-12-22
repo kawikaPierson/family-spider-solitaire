@@ -135,6 +135,37 @@ function saveCurrentAsDefault() {
   }
 }
 
+// ---- The in-progress game itself: persisted so a reload - a service-worker update
+// applying, an accidental refresh, closing and reopening the browser - resumes the same
+// game instead of silently discarding it and dealing a new one. Deliberately keeps only the
+// current position, not the undo history: Undo being unavailable after a reload is a minor,
+// rare inconvenience next to the alternative of ever-growing storage for every past state
+// of every session. ----
+const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
+
+function persistGameSession() {
+  try {
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify(gameState));
+  } catch {
+    // Storage unavailable (private browsing, quota, etc.) - resuming just won't be possible
+    // next time; nothing about the current session depends on it.
+  }
+}
+
+function loadSavedGameSession() {
+  try {
+    const raw = localStorage.getItem(GAME_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    // Minimal shape check - a corrupt or outdated-format entry is treated as "nothing to
+    // resume" rather than risking handing a malformed state to the engine.
+    if (!saved || !Array.isArray(saved.columns) || !Array.isArray(saved.stock)) return null;
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
 // ---- Starting, restarting, and undoing games ----
 
 // Random per-device seed for "New Game" - this is just picking WHICH deal to play, not the
@@ -415,6 +446,7 @@ function render() {
   renderCompletedRow();
   renderStatus();
   undoButton.disabled = history.length === 0;
+  persistGameSession();
 }
 
 function renderBoard() {
@@ -438,12 +470,12 @@ function renderBoard() {
 const FACE_DOWN_DEFAULT_FRACTION = 0.157;
 const FACE_UP_DEFAULT_FRACTION = 0.343;
 // The run's own top card - the one you actually need to read to know what you'd be picking
-// up - never needs the full default gap to stay legible; about two-thirds of it is already
-// enough room for even the widest common label ("Q"), checked by eye. This is its ordinary
-// size, not just a fallback floor under pressure - it frees up real room for the rest of
-// the column (interior cards, face-down cards) even when nothing is tight yet, instead of
-// reserving the full default "just in case" the way every other face-up gap still does.
-const FACE_UP_TOP_FRACTION = FACE_UP_DEFAULT_FRACTION * (2 / 3);
+// up - gets full default spacing for as long as there's room, same as everything else; it
+// only compresses, as a LAST resort after face-down and interior cards are already maxed
+// out, down to (but not below) this floor - about two-thirds of the default, which is still
+// enough room for even the widest common label ("Q"), checked by eye. A short column with
+// plenty of space should never shrink this just because the run happens to be 2+ cards.
+const FACE_UP_TOP_MIN_FRACTION = FACE_UP_DEFAULT_FRACTION * (2 / 3);
 const FACE_UP_INTERIOR_MIN_FRACTION = 0.08; // cards between the run's top and its exposed bottom card don't individually need to stay legible - their identity is implied by the run - so they can compress much further
 const FACE_DOWN_MIN_FRACTION = 0.05; // identity doesn't matter face-down - just presence/count
 const HARD_FLOOR_PX = 5; // absolute last resort, only to dodge literal offscreen overflow
@@ -474,56 +506,57 @@ function countStepTypes(column, runStartIndex) {
 }
 
 // The priority cascade this column's spacing follows, in order:
-// 1. The top-of-run gap (when it exists) always gets its reduced target first, off the top -
-//    it's not something to shrink only under pressure, it's just never bigger than this.
-// 2. With that set aside, does everything else fit at full default spacing? Use that.
-// 3. Keep interior face-up at its default (maximize it) and let face-down absorb the
+// 1. At full default spacing for every kind of gap, does it already fit? Use that - a short
+//    column with room to spare never shrinks anything, top-of-run gap included.
+// 2. Keep every face-up gap at its default (maximize it) and let face-down absorb the
 //    compression, down to (but not below) face-down's own minimum sliver - identity doesn't
 //    matter on a hidden card, only that it's there, so it's the cheapest thing to compress.
-// 4. Face-down is maxed out; compress the run's INTERIOR face-up gaps too, well below
+// 3. Face-down is maxed out; compress the run's INTERIOR face-up gaps too, well below
 //    ordinary legibility if needed - their identity is implied by the run, unlike the top
-//    card's.
-// 5. Only if even that doesn't fit: breach the top-of-run gap's own reduced target, rather
-//    than let the column run off the bottom of the screen - but never below a tiny absolute
-//    floor. Everything else has already been squeezed to its own minimum first, so this
-//    should practically never fire.
+//    card's - while the top-of-run gap stays at full default for now.
+// 4. Interior is maxed out too; only now compress the top-of-run gap, down to (but not
+//    below) its own floor - still enough room for a full rank+suit corner.
+// 5. Only if even that doesn't fit: breach the top-of-run floor, rather than let the column
+//    run off the bottom of the screen - but never below a tiny absolute floor. Everything
+//    else has already been squeezed to its own minimum first, so this should practically
+//    never fire.
 function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
   const { fd, hasTopGap, interiorFu } = countStepTypes(column, runStartIndex);
   const topGapCount = hasTopGap ? 1 : 0;
   const faceDownDefault = cardHeight * FACE_DOWN_DEFAULT_FRACTION;
   const faceUpDefault = cardHeight * FACE_UP_DEFAULT_FRACTION;
   const faceUpInteriorMin = cardHeight * FACE_UP_INTERIOR_MIN_FRACTION;
+  const faceUpTopMin = cardHeight * FACE_UP_TOP_MIN_FRACTION;
   const faceDownMin = cardHeight * FACE_DOWN_MIN_FRACTION;
-  const faceUpTopTarget = hasTopGap ? cardHeight * FACE_UP_TOP_FRACTION : faceUpDefault;
 
-  const remainingForOthers = availableExtra - topGapCount * faceUpTopTarget;
+  const allFaceUpAtDefault = (topGapCount + interiorFu) * faceUpDefault;
 
-  if (fd * faceDownDefault + interiorFu * faceUpDefault <= remainingForOthers) {
-    return { faceDownStep: faceDownDefault, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep: faceUpDefault };
+  if (fd * faceDownDefault + allFaceUpAtDefault <= availableExtra) {
+    return { faceDownStep: faceDownDefault, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
   }
 
   if (fd > 0) {
-    const neededFaceDown = (remainingForOthers - interiorFu * faceUpDefault) / fd;
+    const neededFaceDown = (availableExtra - allFaceUpAtDefault) / fd;
     if (neededFaceDown >= faceDownMin) {
-      return { faceDownStep: neededFaceDown, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep: faceUpDefault };
+      return { faceDownStep: neededFaceDown, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
     }
   }
   const faceDownStep = fd > 0 ? faceDownMin : 0;
 
   if (interiorFu > 0) {
-    const neededInterior = (remainingForOthers - fd * faceDownStep) / interiorFu;
+    const neededInterior = (availableExtra - fd * faceDownStep - topGapCount * faceUpDefault) / interiorFu;
     if (neededInterior >= faceUpInteriorMin) {
-      return { faceDownStep, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep: neededInterior };
+      return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep: neededInterior };
     }
   }
   const faceUpInteriorStep = interiorFu > 0 ? faceUpInteriorMin : faceUpDefault;
 
   if (topGapCount === 0) {
-    return { faceDownStep, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep };
+    return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep };
   }
   const neededTop = availableExtra - fd * faceDownStep - interiorFu * faceUpInteriorStep;
-  if (neededTop >= faceUpTopTarget) {
-    return { faceDownStep, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep };
+  if (neededTop >= faceUpTopMin) {
+    return { faceDownStep, faceUpTopStep: neededTop, faceUpInteriorStep };
   }
   return { faceDownStep, faceUpTopStep: Math.max(HARD_FLOOR_PX, neededTop), faceUpInteriorStep };
 }
@@ -1242,10 +1275,10 @@ async function onUpdateNowClick() {
   updateNowButton.disabled = true;
   updateNowButton.textContent = 'Updating…'; // visible proof the click did something, even before the reload lands
   worker.postMessage({ type: 'SKIP_WAITING' });
-  // The normal path reloads via the controllerchange listener below as soon as the new
-  // worker takes control. Safety net in case that doesn't fire for some reason, rather than
-  // leaving the button stuck looking like the click did nothing.
-  setTimeout(() => window.location.reload(), 3000);
+  // Reloading happens via the controllerchange listener below, once the new worker has
+  // actually finished taking over - not on a blind timer. Reloading any earlier risked the
+  // navigation landing before activation finished and still being served the OLD cached
+  // version, which looks exactly like "the update did nothing".
 }
 
 function registerServiceWorker() {
@@ -1333,5 +1366,15 @@ const savedDefaults = loadSavedDefaults();
 if (savedDefaults) applySavedDefaults(savedDefaults);
 populateAppearanceSelects();
 applyRootAttributes();
-startNewGame();
+
+const savedSession = loadSavedGameSession();
+if (savedSession) {
+  // Resume exactly where play left off - no fresh deal, no animation, just the board as it
+  // was. The undo stack doesn't survive a reload (see loadSavedGameSession's comment above).
+  gameState = savedSession;
+  history = [];
+  render();
+} else {
+  startNewGame();
+}
 registerServiceWorker();

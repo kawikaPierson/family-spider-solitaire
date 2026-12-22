@@ -344,7 +344,10 @@ html, body {
 @media (orientation: portrait) {
   #undoButton, #hintButton {
     width: clamp(84px, 24vw, 140px);
-    height: clamp(84px, 24vw, 140px);
+    /* Shorter than it is wide (a real rectangle, not a square) specifically in portrait -
+       80% of the width's own height, so it overlaps less of the tableau stacks sitting
+       right below it there. */
+    height: clamp(67px, 19.2vw, 112px);
     font-size: clamp(2.9rem, 13vw, 4.8rem);
   }
 }
