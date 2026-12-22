@@ -61,6 +61,7 @@ const confirmOkButton = document.getElementById('confirmOkButton');
 const confirmCancelButton = document.getElementById('confirmCancelButton');
 const saveDefaultsButton = document.getElementById('saveDefaultsButton');
 const offlineStatusText = document.getElementById('offlineStatusText');
+const buildVersionText = document.getElementById('buildVersionText');
 const updateAvailableRow = document.getElementById('updateAvailableRow');
 const updateNowButton = document.getElementById('updateNowButton');
 const installButton = document.getElementById('installButton');
@@ -1059,11 +1060,12 @@ function onBoardPointerCancel() {
 function openSettings() {
   settingsPanelEl.hidden = false;
   settingsBackdropEl.hidden = false;
-  // Cheap to recheck both, and this is the one place a player actually looks for either -
-  // refreshUpdateStatus in particular is what hides a stale "update available" row rather
-  // than leaving it sitting there forever once first shown.
+  // Cheap to recheck all three, and this is the one place a player actually looks for any
+  // of them - refreshUpdateStatus in particular is what hides a stale "update available"
+  // row rather than leaving it sitting there forever once first shown.
   refreshOfflineStatus();
   refreshUpdateStatus();
+  refreshBuildVersion();
 }
 
 // Which hotkey action (if any) is currently waiting for its next keypress to rebind to,
@@ -1270,6 +1272,32 @@ async function refreshOfflineStatus() {
     : 'Preparing for offline play… (stay online a moment longer)';
 }
 
+// Asks the service worker that's ACTUALLY in control right now what version it is, rather
+// than trusting window.PRECACHE_VERSION (this page's own script tag, which could itself be
+// a stale cached copy) - the one honest way to verify whether an update really took, instead
+// of inferring it from whether the update banner happens to still be showing.
+function queryControllerVersion() {
+  return new Promise((resolve) => {
+    if (!navigator.serviceWorker.controller) {
+      resolve(null);
+      return;
+    }
+    const channel = new MessageChannel();
+    channel.port1.onmessage = (event) => resolve(event.data?.version ?? null);
+    navigator.serviceWorker.controller.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
+    setTimeout(() => resolve(null), 1000); // an old/unresponsive worker shouldn't hang this forever
+  });
+}
+
+async function refreshBuildVersion() {
+  if (!('serviceWorker' in navigator)) {
+    buildVersionText.textContent = '';
+    return;
+  }
+  const version = await queryControllerVersion();
+  buildVersionText.textContent = version ? `Build: ${version}` : '';
+}
+
 // The source of truth for whether the update row should show at all - re-checked fresh
 // every time (not just trusted from whenever it last fired an event), so a stale or already-
 // resolved "update available" state never sits there showing a button with nothing real for
@@ -1391,6 +1419,7 @@ function registerServiceWorker() {
       // on it.
     } finally {
       refreshOfflineStatus();
+      refreshBuildVersion();
     }
   });
 }

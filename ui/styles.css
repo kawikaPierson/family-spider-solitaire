@@ -520,6 +520,12 @@ html, body {
   opacity: 0.85;
 }
 
+.buildVersionText {
+  font-size: 0.75rem;
+  font-family: monospace;
+  opacity: 0.55;
+}
+
 /* ---- Install instructions popup: one section per platform so anyone reading it finds
    their own steps quickly, rather than us guessing which device they're on. ---- */
 .installInfoDialog {
