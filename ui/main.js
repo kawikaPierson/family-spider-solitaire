@@ -1350,6 +1350,8 @@ async function onUpdateNowClick() {
   }, 250);
 }
 
+const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000; // periodic background check while the app sits open
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
@@ -1359,7 +1361,9 @@ function registerServiceWorker() {
     try {
       const registration = await navigator.serviceWorker.register('./sw.js');
       // Covers a waiting worker that already existed before this page even registered (a
-      // second tab opened after an update downloaded in the first one).
+      // second tab opened after an update downloaded in the first one). Off by default
+      // (the row starts `hidden` in the markup) until this - or the periodic check below -
+      // actually finds something real.
       refreshUpdateStatus();
       registration.addEventListener('updatefound', () => {
         const installing = registration.installing;
@@ -1369,6 +1373,17 @@ function registerServiceWorker() {
             showUpdateAvailable(installing);
           }
         });
+      });
+
+      // The browser only checks for a new sw.js on its own roughly once a day - far too
+      // rare for a session that might stay open a lot longer than that. Asking it to check
+      // again periodically (and whenever the tab comes back into view) is what actually
+      // adds the button back automatically once a real update exists, rather than only
+      // ever discovering one on the next full page load.
+      const checkForUpdate = () => registration.update().catch(() => {});
+      setInterval(checkForUpdate, UPDATE_CHECK_INTERVAL_MS);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
       });
     } catch {
       // Registration failed (unsupported context, blocked, etc.) - offline play and
