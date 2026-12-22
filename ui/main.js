@@ -1162,6 +1162,14 @@ function closeInstallInfo() {
   installInfoBackdropEl.hidden = true;
 }
 
+// True once already running as the installed app itself - standalone display mode (set by
+// the manifest) on most platforms, or the older `navigator.standalone` flag on iOS Safari.
+// There's nothing left to install at that point, so the button would just be confusing.
+function isRunningStandalone() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+if (isRunningStandalone()) installButton.hidden = true;
+
 // Chromium browsers (desktop Chrome/Edge, Android Chrome) fire this when the page qualifies
 // for installation and hold off their own native prompt until it's replayed - capturing it
 // lets our own "Install App" button trigger that same native prompt on demand instead of
@@ -1173,6 +1181,7 @@ window.addEventListener('beforeinstallprompt', (event) => {
 });
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
+  installButton.hidden = true;
 });
 
 async function onInstallButtonClick() {
