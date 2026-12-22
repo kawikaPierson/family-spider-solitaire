@@ -553,7 +553,8 @@ html, body {
 
 #saveDefaultsButton,
 #installButton,
-#updateNowButton {
+#updateNowButton,
+#checkForUpdatesButton {
   border: 1px solid var(--brass);
   background: var(--brass);
   color: var(--felt-deep);

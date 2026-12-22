@@ -139,6 +139,12 @@
       <div class="settingsRow">
         <span id="buildVersionText" class="buildVersionText"></span>
       </div>
+      <!-- Only shown while the app currently believes it's up to date - once an update is
+           actually found, the row below (with its own Update Now button) takes over, rather
+           than showing both at once. -->
+      <div class="settingsRow">
+        <button id="checkForUpdatesButton" hidden>Check for Updates</button>
+      </div>
       <div class="settingsRow" id="updateAvailableRow" hidden>
         <span>An update has downloaded.</span>
         <button id="updateNowButton">Update Now</button>

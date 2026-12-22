@@ -78,6 +78,7 @@ const offlineStatusText = document.getElementById('offlineStatusText');
 const buildVersionText = document.getElementById('buildVersionText');
 const updateAvailableRow = document.getElementById('updateAvailableRow');
 const updateNowButton = document.getElementById('updateNowButton');
+const checkForUpdatesButton = document.getElementById('checkForUpdatesButton');
 const installButton = document.getElementById('installButton');
 const installInfoDialogEl = document.getElementById('installInfoDialog');
 const installInfoBackdropEl = document.getElementById('installInfoBackdrop');
@@ -1559,15 +1560,39 @@ async function checkOfflineReady() {
   }
 }
 
+const OFFLINE_READY_RETRY_MS = 2000;
+const OFFLINE_READY_RETRY_LIMIT_MS = 20000; // generous - install/activate/claim usually finish in well under this
+
+let offlineStatusCheckInFlight = false; // avoids stacking a second multi-second retry loop if this is called again (e.g. reopening Settings) while one's already polling
+
+// A single check can come back "not ready" for reasons that resolve themselves within a few
+// seconds - most commonly, THIS page not being controlled yet (the service worker can finish
+// installing and still not control the page that registered it until the next navigation;
+// iOS Safari in particular doesn't always fire the controllerchange that's supposed to grab
+// it right away either). Rather than reporting "preparing" once and leaving it stale, this
+// quietly keeps retrying in the background for a while before settling on that message.
 async function refreshOfflineStatus() {
   if (!('serviceWorker' in navigator)) {
     offlineStatusText.textContent = 'Offline play isn’t supported in this browser.';
     return;
   }
-  const ready = await checkOfflineReady();
-  offlineStatusText.textContent = ready
-    ? 'Offline-ready.'
-    : 'Preparing for offline play… (stay online a moment longer)';
+  if (offlineStatusCheckInFlight) return;
+  offlineStatusCheckInFlight = true;
+  try {
+    const deadline = Date.now() + OFFLINE_READY_RETRY_LIMIT_MS;
+    for (;;) {
+      const ready = await checkOfflineReady();
+      if (ready) {
+        offlineStatusText.textContent = 'Offline-ready.';
+        return;
+      }
+      offlineStatusText.textContent = 'Preparing for offline play… (stay online a moment longer)';
+      if (Date.now() > deadline) return;
+      await new Promise((resolve) => setTimeout(resolve, OFFLINE_READY_RETRY_MS));
+    }
+  } finally {
+    offlineStatusCheckInFlight = false;
+  }
 }
 
 // A new worker installs and sits WAITING rather than activating immediately (see
@@ -1587,15 +1612,24 @@ async function refreshUpdateStatus() {
     showUpdateAvailable(registration.waiting);
   } else {
     waitingWorker = null;
-    updateAvailableRow.hidden = true;
+    setUpdateAvailable(false);
   }
 }
 
 let waitingWorker = null;
+let swRegistration = null; // set once registerServiceWorker obtains it - lets a manual "Check for Updates" click force a fresh check rather than waiting for the periodic/visibility-triggered one
+
+// Keeps updateAvailableRow and checkForUpdatesButton complementary - once an update is
+// actually waiting, Update Now takes over and offering a manual check alongside it would
+// just be confusing (what would there be left to check for?).
+function setUpdateAvailable(available) {
+  updateAvailableRow.hidden = !available;
+  checkForUpdatesButton.hidden = available;
+}
 
 function showUpdateAvailable(worker) {
   waitingWorker = worker;
-  updateAvailableRow.hidden = false;
+  setUpdateAvailable(true);
 }
 
 let reloadedForUpdate = false;
@@ -1637,6 +1671,31 @@ async function onUpdateNowClick() {
 }
 
 const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000; // periodic background check while the app sits open
+const MANUAL_UPDATE_CHECK_SETTLE_MS = 2000; // time to let a found update actually reach "installed" before reporting back
+const MANUAL_UPDATE_UP_TO_DATE_MS = 2000; // how long "You're up to date" stays up before reverting to the button's normal label
+
+// Forces a check against the real server rather than waiting for the periodic/visibility
+// one - for players who don't yet see an update and don't want to just sit and wait for it.
+// Only ever clickable while checkForUpdatesButton is actually visible, i.e. no update is
+// already waiting (see setUpdateAvailable) - so there's never a question of what this would
+// even mean if one were. Also re-kicks the offline-readiness check - the other state that can
+// be left looking "stuck" (see refreshOfflineStatus) - since this is the one button a player
+// stuck on either message actually has to hand.
+async function onCheckForUpdatesClick() {
+  if (!swRegistration) return;
+  checkForUpdatesButton.disabled = true;
+  checkForUpdatesButton.textContent = 'Checking…';
+  await Promise.all([swRegistration.update().catch(() => {}), refreshOfflineStatus()]);
+  setTimeout(() => {
+    checkForUpdatesButton.disabled = false;
+    // If an update WAS found, the install above already hid this button (setUpdateAvailable)
+    // and the "An update has downloaded" row took over - this label is moot in that case.
+    checkForUpdatesButton.textContent = 'You’re up to date';
+    setTimeout(() => {
+      checkForUpdatesButton.textContent = 'Check for Updates';
+    }, MANUAL_UPDATE_UP_TO_DATE_MS);
+  }, MANUAL_UPDATE_CHECK_SETTLE_MS);
+}
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
@@ -1646,6 +1705,7 @@ function registerServiceWorker() {
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register('./service-worker.js');
+      swRegistration = registration;
       refreshUpdateStatus(); // catches a worker that was already waiting (e.g. a second tab)
       registration.addEventListener('updatefound', () => {
         const installing = registration.installing;
@@ -1703,6 +1763,7 @@ installButton.addEventListener('click', onInstallButtonClick);
 installInfoCloseButton.addEventListener('click', closeInstallInfo);
 installInfoBackdropEl.addEventListener('click', closeInstallInfo);
 updateNowButton.addEventListener('click', onUpdateNowClick);
+checkForUpdatesButton.addEventListener('click', onCheckForUpdatesClick);
 
 // Column width and available height both depend on the viewport - recompute the overlap
 // (not a full re-render) when it changes, e.g. rotating a phone or resizing a window.
