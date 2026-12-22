@@ -783,7 +783,7 @@ function renderCompletedRow() {
 
 function renderStatus() {
   if (isWon(gameState)) {
-    statusEl.textContent = 'You win! All eight suits cleared.';
+    statusEl.textContent = 'You win!';
     statusEl.className = 'status won';
     return;
   }

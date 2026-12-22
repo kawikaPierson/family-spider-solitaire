@@ -207,7 +207,7 @@ html, body {
   font-size: 0.9rem;
   min-height: 1.4em;
 }
-.status.won { color: #f6d87a; font-weight: 700; }
+.status.won { color: #f6d87a; font-weight: 700; font-size: 2rem; text-align: center; }
 .status.stuck { color: #e8a56b; }
 
 /* Landscape has no height to spare - cut the status bar's own vertical padding to a fifth. */
