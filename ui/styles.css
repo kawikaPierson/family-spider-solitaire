@@ -74,6 +74,22 @@ html, body {
 .topBarCenter { justify-content: center; }
 .topBarRight { justify-content: flex-end; }
 
+/* Portrait: New Game/Restart/Settings get their own full-width row, with the stock pile
+   directly below them on the left (where a thumb already is, reaching for New Game above
+   it) and the completed-run tally mirrored to the right on that same second row - rather
+   than three equal flex thirds on one line, which is what let the stock pile drift into a
+   corner on a narrow phone instead of sitting somewhere predictable. */
+@media (orientation: portrait) {
+  #topBar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    row-gap: 0.3rem;
+  }
+  .topBarLeft { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
+  .topBarCenter { grid-column: 1; justify-content: flex-start; }
+  .topBarRight { grid-column: 2; justify-content: flex-end; }
+}
+
 #topBar button, #topBar select, #topBar label {
   font: inherit;
   color: var(--ivory);
