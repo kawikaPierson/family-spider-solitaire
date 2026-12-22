@@ -51,6 +51,7 @@ const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const backSelect = document.getElementById('backSelect');
 const handednessSelect = document.getElementById('handednessSelect');
+const allowEmptyDealCheckbox = document.getElementById('allowEmptyDealCheckbox');
 const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
 const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
 const confirmDialogEl = document.getElementById('confirmDialog');
@@ -139,8 +140,18 @@ function randomSeed() {
 
 function currentRuleSelections() {
   const suitCount = Number(document.getElementById('suitCountSelect').value);
-  const allowDealOnEmptyColumn = document.getElementById('allowEmptyDealCheckbox').checked;
+  const allowDealOnEmptyColumn = allowEmptyDealCheckbox.checked;
   return { suitCount, allowDealOnEmptyColumn };
+}
+
+// Unlike suit count (which can't change without a whole new deck/shuffle, so it's New-Game
+// only), this rule is just a permission check - safe to apply to the game already in
+// progress immediately, the same way appearance settings do, rather than silently having
+// no effect until the next New Game as it did before.
+function onAllowEmptyDealChange() {
+  if (!gameState) return;
+  gameState = { ...gameState, rules: { ...gameState.rules, allowDealOnEmptyColumn: allowEmptyDealCheckbox.checked } };
+  render();
 }
 
 async function startNewGame() {
@@ -627,19 +638,30 @@ function handleCardTap(columnIndex, cardIndex) {
 }
 
 // Brief, subtle feedback for a tap that can't go anywhere - a small shake under normal
-// motion, or just a quick outline flash under prefers-reduced-motion.
+// motion, or just a quick outline flash under prefers-reduced-motion. Shared by any element
+// that can report "nothing happened", not just tableau cards - see handleStockTap below.
+function flashNoMove(el) {
+  if (!el) return;
+  const feedbackClass = prefersReducedMotion() ? 'noMoveFlash' : 'noMoveShake';
+  el.classList.add(feedbackClass);
+  setTimeout(() => el.classList.remove(feedbackClass), 350);
+}
+
 function flashNoLegalMove(columnIndex, cardIndex) {
   const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
   const cardEl = columnEl && columnEl.querySelector(`.card[data-card-index="${cardIndex}"]`);
-  if (!cardEl) return;
-  const feedbackClass = prefersReducedMotion() ? 'noMoveFlash' : 'noMoveShake';
-  cardEl.classList.add(feedbackClass);
-  setTimeout(() => cardEl.classList.remove(feedbackClass), 350);
+  flashNoMove(cardEl);
 }
 
 function handleStockTap() {
   const dealMove = legalMoves(gameState).find((m) => m.type === 'deal');
-  if (dealMove) commitMove(dealMove);
+  if (dealMove) {
+    commitMove(dealMove);
+  } else {
+    // Most commonly: a column is empty and "allow dealing onto an empty column" is off -
+    // the same shake as any other blocked tap, instead of silently doing nothing.
+    flashNoMove(stockEl);
+  }
 }
 
 // ---- Pointer handling: one pointerdown-move-up cycle decides for itself whether it was a
@@ -1096,6 +1118,7 @@ backgroundSelect.addEventListener('change', onBackgroundChange);
 faceDeckSelect.addEventListener('change', onFaceDeckChange);
 backSelect.addEventListener('change', onBackChange);
 handednessSelect.addEventListener('change', onHandednessChange);
+allowEmptyDealCheckbox.addEventListener('change', onAllowEmptyDealChange);
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
 saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);

@@ -355,8 +355,8 @@ html, body {
   80% { transform: translateX(2px); }
 }
 
-.card.noMoveShake { animation: noMoveShake 300ms ease-in-out; }
-.card.noMoveFlash { outline: 3px solid var(--brass); outline-offset: 2px; }
+.noMoveShake { animation: noMoveShake 300ms ease-in-out; }
+.noMoveFlash { outline: 3px solid var(--brass); outline-offset: 2px; }
 
 /* ---- Settings panel ---- */
 .settingsBackdrop {
