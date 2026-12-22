@@ -1264,6 +1264,16 @@ function showUpdateAvailable(worker) {
   updateAvailableRow.hidden = false;
 }
 
+// Shared by both reload paths below (the normal controllerchange event, and the polling
+// backstop in onUpdateNowClick) so whichever notices first wins and the other is a no-op,
+// rather than each independently deciding to reload.
+let reloadedForUpdate = false;
+function reloadForUpdate() {
+  if (reloadedForUpdate) return;
+  reloadedForUpdate = true;
+  window.location.reload();
+}
+
 async function onUpdateNowClick() {
   // Re-resolve the waiting worker fresh rather than trusting only the long-held
   // `waitingWorker` closure variable - if it ever went stale (a second background update
@@ -1273,22 +1283,39 @@ async function onUpdateNowClick() {
   if (!worker) return;
   updateNowButton.disabled = true;
   updateNowButton.textContent = 'Updating…'; // visible proof the click did something, even before the reload lands
+  const controllerBeforeUpdate = navigator.serviceWorker.controller;
   worker.postMessage({ type: 'SKIP_WAITING' });
-  // Reloading happens via the controllerchange listener below, once the new worker has
-  // actually finished taking over - not on a blind timer. Reloading any earlier risked the
-  // navigation landing before activation finished and still being served the OLD cached
-  // version, which looks exactly like "the update did nothing".
+
+  // controllerchange (registered once in registerServiceWorker, below) is the normal,
+  // correct way to notice the new worker has actually taken over. Some browsers - iOS
+  // Safari in particular has a history of this - don't always fire it reliably, though, so
+  // this polls the actual controller as a backstop rather than leaving a click with no way
+  // to ever finish if the event never comes. Checking the real controller (not a blind
+  // timer) still avoids reloading before the new worker has genuinely taken over.
+  const deadline = Date.now() + 8000;
+  const pollHandle = setInterval(() => {
+    if (reloadedForUpdate) {
+      clearInterval(pollHandle);
+      return;
+    }
+    if (navigator.serviceWorker.controller && navigator.serviceWorker.controller !== controllerBeforeUpdate) {
+      clearInterval(pollHandle);
+      reloadForUpdate();
+      return;
+    }
+    if (Date.now() > deadline) {
+      clearInterval(pollHandle);
+      updateNowButton.disabled = false;
+      updateNowButton.textContent = 'Update Now';
+      offlineStatusText.textContent = 'Update didn’t finish - try closing and reopening the app.';
+    }
+  }, 250);
 }
 
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
-  let reloadedForUpdate = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloadedForUpdate) return;
-    reloadedForUpdate = true;
-    window.location.reload();
-  });
+  navigator.serviceWorker.addEventListener('controllerchange', reloadForUpdate);
 
   window.addEventListener('load', async () => {
     try {

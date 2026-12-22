@@ -2,7 +2,7 @@
 // Re-run that script after adding/removing a deck, back, sound, or core source file, or
 // after editing the content of any file it lists below, or sw.js itself (the version hash
 // covers all three).
-self.PRECACHE_VERSION = "6b8d8c918193b198";
+self.PRECACHE_VERSION = "bfedc18cfc3f08b2";
 self.PRECACHE_URLS = [
   "./",
   "assets/audio/card_drop.mp3",
