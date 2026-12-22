@@ -575,13 +575,16 @@ function exposedSuitedRunLength(column) {
 
 // Scores a candidate destination column for a given moving card: continuing a same-suit
 // run outranks a mixed-suit landing, which outranks dropping onto an empty column - this
-// mirrors the spec's visible-state-only destination ranking. Within whichever of those tiers
-// applies, longer existing suited runs outrank shorter ones, so a tie between e.g. two
-// same-suit destinations prefers consolidating onto the longer run rather than an arbitrary
-// one of them.
+// mirrors the spec's visible-state-only destination ranking. Within the same-suit tier,
+// longer existing suited runs outrank shorter ones, consolidating onto the longer run rather
+// than an arbitrary one. Within the mixed-suit (off-suit) tier, it's the opposite - shorter
+// runs outrank longer ones, since burying an off-suit card onto a long correct run blocks
+// more progress than parking it on a short one.
 function scoreDestination(card, destination) {
-  const tier = destination.length === 0 ? 0 : (destination[destination.length - 1].suit === card.suit ? 2 : 1);
-  return tier * 100 + exposedSuitedRunLength(destination);
+  if (destination.length === 0) return 0;
+  const runLength = exposedSuitedRunLength(destination);
+  const sameSuit = destination[destination.length - 1].suit === card.suit;
+  return sameSuit ? 200 + runLength : 100 - runLength;
 }
 
 // Given every legal {from, cardIndex, to} move for one specific pickup, returns the single
