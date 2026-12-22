@@ -1223,9 +1223,20 @@ function showUpdateAvailable(worker) {
   updateAvailableRow.hidden = false;
 }
 
-function onUpdateNowClick() {
-  if (!waitingWorker) return;
-  waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+async function onUpdateNowClick() {
+  // Re-resolve the waiting worker fresh rather than trusting only the long-held
+  // `waitingWorker` closure variable - if it ever went stale (a second background update
+  // check, a worker that moved on without us noticing), this still finds the real one.
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
+  const worker = registration?.waiting || waitingWorker;
+  if (!worker) return;
+  updateNowButton.disabled = true;
+  updateNowButton.textContent = 'Updating…'; // visible proof the click did something, even before the reload lands
+  worker.postMessage({ type: 'SKIP_WAITING' });
+  // The normal path reloads via the controllerchange listener below as soon as the new
+  // worker takes control. Safety net in case that doesn't fire for some reason, rather than
+  // leaving the button stuck looking like the click did nothing.
+  setTimeout(() => window.location.reload(), 3000);
 }
 
 function registerServiceWorker() {
