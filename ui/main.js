@@ -555,13 +555,32 @@ function animateCardTravel(movingCardIds, applyStateChange) {
 
 // ---- Picking the single best destination when a tap or an ambiguous drag must choose one ----
 
+// How many cards long the same-suit, correctly-descending run sitting at a column's exposed
+// end already is - counts backward from the last card while the chain stays face-up,
+// same-suit, and descending by one (the same test the engine uses to find a movable run's
+// start). Used to prefer stacking onto the longest existing suited run when multiple
+// destinations would otherwise score the same tier (see scoreDestination).
+function exposedSuitedRunLength(column) {
+  if (column.length === 0) return 0;
+  let length = 1;
+  for (let i = column.length - 1; i > 0; i--) {
+    const current = column[i];
+    const above = column[i - 1];
+    if (!above.faceUp || above.suit !== current.suit || above.rank !== current.rank + 1) break;
+    length++;
+  }
+  return length;
+}
+
 // Scores a candidate destination column for a given moving card: continuing a same-suit
 // run outranks a mixed-suit landing, which outranks dropping onto an empty column - this
-// mirrors the spec's visible-state-only destination ranking.
+// mirrors the spec's visible-state-only destination ranking. Within whichever of those tiers
+// applies, longer existing suited runs outrank shorter ones, so a tie between e.g. two
+// same-suit destinations prefers consolidating onto the longer run rather than an arbitrary
+// one of them.
 function scoreDestination(card, destination) {
-  if (destination.length === 0) return 0;
-  const exposed = destination[destination.length - 1];
-  return exposed.suit === card.suit ? 2 : 1;
+  const tier = destination.length === 0 ? 0 : (destination[destination.length - 1].suit === card.suit ? 2 : 1);
+  return tier * 100 + exposedSuitedRunLength(destination);
 }
 
 // Given every legal {from, cardIndex, to} move for one specific pickup, returns the single
