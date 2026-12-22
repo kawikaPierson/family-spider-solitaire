@@ -103,11 +103,15 @@ html, body {
   color: var(--ivory);
 }
 
+/* Filled gold, like the Undo/Hint buttons below, rather than an outline - the background
+   itself carries the brass color, with felt-dark text instead of the bar's usual ivory. */
 #topBar button {
-  background: transparent;
-  border: 1px solid var(--brass);
+  background: var(--brass);
+  color: var(--felt-deep);
+  border: none;
   border-radius: 999px;
   padding: clamp(0.25rem, 1vh, 0.55rem) clamp(0.5rem, 2.5vw, 1.3rem);
+  font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
 }
