@@ -420,10 +420,17 @@ html, body {
 
 /* The Undo icon specifically reads small relative to how much room the button has - 50%
    bigger than the button's own font-size, nudged up a touch so the enlarged glyph still
-   sits centered against the label below it rather than crowding it. */
+   sits centered against the label below it rather than crowding it. The svg itself is sized
+   in em off of this span's own font-size, so it scales the same way the old text glyph did. */
 #undoButton .icon {
   font-size: 1.5em;
   margin-top: -0.18em;
+}
+
+#undoButton .icon svg {
+  width: 1em;
+  height: 1em;
+  display: block;
 }
 
 #undoButton:disabled {
