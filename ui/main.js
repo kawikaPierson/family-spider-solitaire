@@ -841,13 +841,18 @@ saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
 // Column width and available height both depend on the viewport - recompute the overlap
 // (not a full re-render) when it changes, e.g. rotating a phone or resizing a window.
 let resizeFrameHandle = null;
-window.addEventListener('resize', () => {
+function recomputeOverlapSoon() {
   if (resizeFrameHandle !== null) return;
   resizeFrameHandle = requestAnimationFrame(() => {
     resizeFrameHandle = null;
     applyDynamicOverlap(Array.from(boardEl.children));
   });
-});
+}
+window.addEventListener('resize', recomputeOverlapSoon);
+// Some mobile browsers report the OLD orientation's innerWidth/innerHeight for a brief
+// moment right when "orientationchange" fires, before "resize" catches up - a short delay
+// here is a defensive belt-and-suspenders on top of the resize listener above.
+window.addEventListener('orientationchange', () => setTimeout(recomputeOverlapSoon, 150));
 
 const savedDefaults = loadSavedDefaults();
 if (savedDefaults) applySavedDefaults(savedDefaults);

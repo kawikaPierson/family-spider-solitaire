@@ -38,6 +38,10 @@ html, body {
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-user-select: none;
   user-select: none;
+  /* Nothing should ever be able to force horizontal scroll - a fixed-position element
+     (like the Undo button) pinned to the right edge gets unreliable on mobile browsers
+     once the page can scroll sideways, so this is a hard backstop, not just tidiness. */
+  overflow-x: hidden;
 }
 
 #board, #stock {
@@ -48,10 +52,13 @@ html, body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  padding: 0.75rem 1.25rem;
+  /* Scales with both width and height, so a short landscape phone and a narrow portrait
+     phone both get a visibly smaller bar - a single width-only breakpoint missed the
+     landscape case entirely (plenty of width there, very little height). */
+  padding: clamp(0.3rem, 1.2vh, 0.75rem) clamp(0.4rem, 2vw, 1.25rem);
   background: var(--felt-deep);
   border-bottom: 2px solid var(--brass);
-  font-size: 1.15rem;
+  font-size: clamp(0.85rem, 2.4vh, 1.15rem);
 }
 
 /* Three equal-width groups, each centering its own content - this is what makes the
@@ -60,7 +67,7 @@ html, body {
 .topBarGroup {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: clamp(0.3rem, 1.5vw, 1rem);
   flex: 1;
 }
 .topBarLeft { justify-content: flex-start; }
@@ -76,8 +83,9 @@ html, body {
   background: transparent;
   border: 1px solid var(--brass);
   border-radius: 999px;
-  padding: 0.55rem 1.3rem;
+  padding: clamp(0.25rem, 1vh, 0.55rem) clamp(0.5rem, 2.5vw, 1.3rem);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 #topBar button:disabled {
@@ -108,11 +116,13 @@ html, body {
 
 /* Stock is deliberately wider and shorter than an actual card's proportions - true card
    proportions read as too tall/skinny at this spot in the top bar. The art inside still
-   keeps its own real aspect ratio via object-fit: contain, just letterboxed a bit. */
+   keeps its own real aspect ratio via object-fit: contain, just letterboxed a bit.
+   Sized from whichever of width or height is tighter, so it shrinks correctly in both a
+   narrow portrait phone and a short landscape one. */
 #stock {
   position: relative;
-  width: 112px;
-  height: 78px;
+  width: clamp(56px, min(9vw, 14vh), 112px);
+  aspect-ratio: 112 / 78;
 }
 
 /* Each remaining-deal layer stacks directly on top of the others (position: absolute takes
@@ -142,15 +152,19 @@ html, body {
 
 #board {
   display: grid;
-  grid-template-columns: repeat(10, minmax(60px, 1fr));
-  gap: 0.6rem;
-  padding: 1rem;
+  /* No minimum per column - a hard floor here is exactly what let the board force
+     horizontal overflow on narrow/landscape phones (10 columns x floor could exceed the
+     viewport width, and grid tracks never shrink below their stated minimum). With 0 as
+     the floor, the ten columns always divide whatever width is actually available. */
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: clamp(2px, 1vw, 10px);
+  padding: clamp(4px, 1.5vw, 16px);
   align-items: start;
 }
 
 .column {
   position: relative;
-  min-height: 140px;
+  min-height: clamp(60px, 20vh, 140px);
   border-radius: 10px;
 }
 
@@ -208,11 +222,11 @@ html, body {
    run is cleared, instead of a plain "0/8" counter. ---- */
 #completedRow {
   display: flex;
-  gap: 0.3rem;
+  gap: clamp(1px, 0.4vw, 5px);
 }
 
 .completedSlot {
-  width: 60px;
+  width: clamp(26px, min(4.5vw, 9vh), 60px);
   aspect-ratio: 200 / 280;
   border: 1px solid var(--brass);
   border-radius: 4px;
@@ -236,33 +250,35 @@ html, body {
 #undoButton,
 #hintButton {
   position: fixed;
-  bottom: 1.25rem;
+  bottom: clamp(0.5rem, 2vh, 1.25rem);
   z-index: 40;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 0.1rem;
-  width: 112px;
-  height: 112px;
+  /* Sized from whichever of width or height is tighter - a short landscape phone and a
+     narrow portrait phone need to shrink this for different reasons, so both get checked. */
+  width: clamp(56px, min(16vw, 20vh), 112px);
+  height: clamp(56px, min(16vw, 20vh), 112px);
   border-radius: 50%;
   border: none;
   background: var(--brass);
   color: var(--felt-deep);
   font: inherit;
   font-weight: 700;
-  font-size: 2.6rem;
+  font-size: clamp(1.3rem, min(4vw, 5vh), 2.6rem);
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
 }
 
-#undoButton { right: 1.25rem; }
-#hintButton { left: 1.25rem; }
+#undoButton { right: clamp(0.5rem, 2vw, 1.25rem); }
+#hintButton { left: clamp(0.5rem, 2vw, 1.25rem); }
 
 #undoButton span,
 #hintButton span {
-  font-size: 0.85rem;
+  font-size: 0.32em; /* relative to the button's own (now responsive) font-size, not the root */
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -417,10 +433,7 @@ html, body {
   font-weight: 700;
 }
 
-@media (max-width: 720px) {
-  #board { gap: 0.3rem; padding: 0.5rem; grid-template-columns: repeat(10, minmax(28px, 1fr)); }
-  #topBar { padding: 0.5rem; gap: 0.5rem; }
-  #undoButton, #hintButton { width: 88px; height: 88px; bottom: 0.75rem; font-size: 2rem; }
-  #undoButton { right: 0.75rem; }
-  #hintButton { left: 0.75rem; }
-}
+/* #board, #topBar, the stock pile, completed-run slots, and the floating Undo/Hint
+   buttons all scale continuously via clamp()/vw/vh above - driven by actual viewport
+   width AND height, which a single width-only breakpoint can't do (it was blind to short
+   landscape phones specifically). Nothing further needed here. */
