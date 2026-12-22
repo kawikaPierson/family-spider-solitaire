@@ -1302,6 +1302,12 @@ let reloadedForUpdate = false;
 function reloadForUpdate() {
   if (reloadedForUpdate) return;
   reloadedForUpdate = true;
+  // The last thing done before the reload itself: clear the banner outright, rather than
+  // just trusting the fresh page load to start clean. The reload below then lands on
+  // registerServiceWorker() running again from scratch, which re-checks (refreshUpdateStatus)
+  // whether a genuinely new update is already waiting before ever showing this again - never
+  // assumes, always verifies fresh.
+  updateAvailableRow.hidden = true;
   window.location.reload();
 }
 
