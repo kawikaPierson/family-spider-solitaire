@@ -41,6 +41,7 @@ let hintCleanupCurrent = null; // restores whatever the in-flight demo currently
 const boardEl = document.getElementById('board');
 const stockEl = document.getElementById('stock');
 const stockRowEl = document.getElementById('stockRow');
+const dealLabelEl = document.getElementById('dealLabel');
 const statusEl = document.getElementById('status');
 const undoButton = document.getElementById('undoButton');
 const completedRowEl = document.getElementById('completedRow');
@@ -636,6 +637,11 @@ function renderStock() {
     layerEl.innerHTML = cardBackHtml();
     stockEl.appendChild(layerEl);
   }
+  // #dealLabel's CSS pins its right edge to the stock's own (stable) right edge; its left
+  // edge is pushed out here, per render, to match however far the fanned layers currently
+  // extend - so the label is centered on the whole visible stack, not just the frontmost card.
+  const fanWidth = Math.max(0, dealsRemaining - 1) * stepPx;
+  dealLabelEl.style.left = `${-fanWidth}px`;
 }
 
 // Fires just before a deal actually commits: clones the current frontmost stock layer into

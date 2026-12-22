@@ -145,25 +145,21 @@ html, body {
    renderStock() wipes and rebuilds #stock's own contents on every render. */
 #dealLabel {
   position: absolute;
-  /* Spans the full width and right-aligns its own text, rather than sizing the box to the
-     text and offsetting it (shrink-to-fit width is ambiguous/inconsistent there) - this way
-     the text's own right edge is unambiguously "box's right edge minus padding-right",
-     regardless of how wide the text itself is.
-     Anchored near the stock's own right edge - the stable one, since renderStock() fans
-     every remaining-deal layer out LEFTWARD from the frontmost (rightmost) layer, so this
-     position never shifts as the pile depletes. */
+  /* Spans the full width of #stockRow, which (since #dealLabel itself is absolute and
+     contributes nothing to layout) is exactly #stock's own rendered width - so centering
+     text within this box centers it directly over the stock art, regardless of how the
+     stock's own size changes across breakpoints. */
   left: 0;
   right: 0;
   top: 50%;
   transform: translateY(-50%);
-  text-align: right;
-  padding-right: 10%;
+  text-align: center;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  font-size: 0.85em;
+  font-size: 1.85em;
   color: var(--brass);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 4px rgba(0, 0, 0, 0.7);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 4px rgba(0, 0, 0, 0.7);
   white-space: nowrap;
   pointer-events: none; /* #stockRow itself already handles the click */
 }
