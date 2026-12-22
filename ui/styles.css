@@ -349,6 +349,20 @@ html, body {
        right below it there. */
     height: clamp(67px, 19.2vw, 112px);
     font-size: clamp(2.9rem, 13vw, 4.8rem);
+    /* Undo's icon is 50% bigger than Hint's (see .icon below), so centering icon+label as
+       one block - the base flex rule above - leaves Undo's label sitting lower than Hint's.
+       Pin the label to a fixed row at the bottom instead, so both labels line up, and let
+       the icon center itself in whatever space is left above it. */
+    display: grid;
+    grid-template-rows: 1fr auto;
+    justify-items: center;
+    gap: 0;
+  }
+  #undoButton .icon, #hintButton .icon {
+    align-self: center;
+  }
+  #undoButton .label, #hintButton .label {
+    align-self: end;
   }
 }
 
