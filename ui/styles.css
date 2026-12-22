@@ -137,6 +137,15 @@ html, body {
   cursor: pointer;
 }
 
+/* Portrait's top bar left-aligns the stock pile (see the two-row #topBar grid below) with
+   nothing to its left - but renderStock() fans each remaining-deal layer out LEFTWARD from
+   the stock's own box (a negative translateX in main.js), so with no margin here they ran
+   straight off the edge of the screen, clipping 1-2 of the deeper layers. Shifting the whole
+   thing right, into the space that was sitting unused on its right, gives the fan room. */
+@media (orientation: portrait) {
+  #stockRow { margin-left: clamp(57px, min(10.4vw, 16vh), 112px); }
+}
+
 /* Stock is deliberately wider and shorter than an actual card's proportions - true card
    proportions read as too tall/skinny at this spot in the top bar. The art inside still
    keeps its own real aspect ratio via object-fit: contain, just letterboxed a bit.
@@ -339,11 +348,19 @@ html, body {
 :root[data-handedness="left"] #undoButton { right: auto; left: clamp(0.5rem, 2vw, 1.25rem); }
 :root[data-handedness="left"] #hintButton { left: auto; right: clamp(0.5rem, 2vw, 1.25rem); }
 
-#undoButton span,
-#hintButton span {
+#undoButton .label,
+#hintButton .label {
   font-size: 0.32em; /* relative to the button's own (now responsive) font-size, not the root */
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+/* The Undo icon specifically reads small relative to how much room the button has - 50%
+   bigger than the button's own font-size, nudged up a touch so the enlarged glyph still
+   sits centered against the label below it rather than crowding it. */
+#undoButton .icon {
+  font-size: 1.5em;
+  margin-top: -0.18em;
 }
 
 #undoButton:disabled,

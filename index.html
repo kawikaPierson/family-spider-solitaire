@@ -32,15 +32,14 @@
   <div id="status" class="status"></div>
   <div id="board"></div>
 
-  <button id="undoButton" title="Undo (U)">&#8630;<span>Undo</span></button>
-  <button id="hintButton" title="Hint (H)">?<span>Hint</span></button>
+  <button id="undoButton" title="Undo (U)"><span class="icon">&#8630;</span><span class="label">Undo</span></button>
+  <button id="hintButton" title="Hint (H)"><span class="icon">?</span><span class="label">Hint</span></button>
 
   <div id="settingsPanel" class="settingsPanel" hidden>
     <h2>Settings</h2>
 
     <section>
       <h3>Appearance</h3>
-      <p class="hint">These take effect immediately, on the current game too.</p>
       <label class="settingsRow">Theme
         <select id="themeSelect">
           <option value="light">Light</option>
@@ -99,7 +98,6 @@
 
     <section>
       <button id="saveDefaultsButton">Save as Default</button>
-      <p class="hint">Saves everything above on this device, so new sessions start with it.</p>
     </section>
 
     <button id="closeSettingsButton">Close</button>

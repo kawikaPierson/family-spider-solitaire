@@ -430,13 +430,14 @@ function renderBoard() {
 // there's no reason to spread face-up cards out any further even if space allows it.
 const FACE_DOWN_DEFAULT_FRACTION = 0.157;
 const FACE_UP_DEFAULT_FRACTION = 0.343;
-// The ONE gap this never compresses past, short of the absolute last resort below: the top
-// card of a movable run - the card whose rank+suit you actually need to read to know what
-// you'd be picking up - must always show a full corner. Cards between that top card and the
-// exposed bottom one don't individually need to stay legible (the run's own order already
-// implies their identity), so they get a much looser floor and absorb compression first.
-const FACE_UP_MIN_LEGIBLE_FRACTION = 0.22;
-const FACE_UP_INTERIOR_MIN_FRACTION = 0.08;
+// The run's own top card - the one you actually need to read to know what you'd be picking
+// up - never needs the full default gap to stay legible; about two-thirds of it is already
+// enough room for even the widest common label ("Q"), checked by eye. This is its ordinary
+// size, not just a fallback floor under pressure - it frees up real room for the rest of
+// the column (interior cards, face-down cards) even when nothing is tight yet, instead of
+// reserving the full default "just in case" the way every other face-up gap still does.
+const FACE_UP_TOP_FRACTION = FACE_UP_DEFAULT_FRACTION * (2 / 3);
+const FACE_UP_INTERIOR_MIN_FRACTION = 0.08; // cards between the run's top and its exposed bottom card don't individually need to stay legible - their identity is implied by the run - so they can compress much further
 const FACE_DOWN_MIN_FRACTION = 0.05; // identity doesn't matter face-down - just presence/count
 const HARD_FLOOR_PX = 5; // absolute last resort, only to dodge literal offscreen overflow
 
@@ -466,55 +467,56 @@ function countStepTypes(column, runStartIndex) {
 }
 
 // The priority cascade this column's spacing follows, in order:
-// 1. At full default spacing for every kind of step, does it already fit? Use that.
-// 2. Keep face-up at its default (maximize it) and let face-down absorb the compression,
-//    down to (but not below) face-down's own minimum sliver - identity doesn't matter on a
-//    hidden card, only that it's there, so it's the first and cheapest thing to compress.
-// 3. Face-down is maxed out; compress the run's INTERIOR face-up gaps next, well below the
-//    legibility floor if needed, before ever touching the gap that exposes the run's own
-//    top card.
-// 4. Interior is maxed out too; only now compress the top-of-run gap, down to (but not
-//    below) the legibility floor that still shows a full rank+suit corner.
-// 5. Only if even that floor doesn't fit: breach it, rather than let the column run off the
-//    bottom of the screen - but never below a tiny absolute floor. Everything else has
-//    already been squeezed to its own minimum first, so this should practically never fire.
+// 1. The top-of-run gap (when it exists) always gets its reduced target first, off the top -
+//    it's not something to shrink only under pressure, it's just never bigger than this.
+// 2. With that set aside, does everything else fit at full default spacing? Use that.
+// 3. Keep interior face-up at its default (maximize it) and let face-down absorb the
+//    compression, down to (but not below) face-down's own minimum sliver - identity doesn't
+//    matter on a hidden card, only that it's there, so it's the cheapest thing to compress.
+// 4. Face-down is maxed out; compress the run's INTERIOR face-up gaps too, well below
+//    ordinary legibility if needed - their identity is implied by the run, unlike the top
+//    card's.
+// 5. Only if even that doesn't fit: breach the top-of-run gap's own reduced target, rather
+//    than let the column run off the bottom of the screen - but never below a tiny absolute
+//    floor. Everything else has already been squeezed to its own minimum first, so this
+//    should practically never fire.
 function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
   const { fd, hasTopGap, interiorFu } = countStepTypes(column, runStartIndex);
   const topGapCount = hasTopGap ? 1 : 0;
   const faceDownDefault = cardHeight * FACE_DOWN_DEFAULT_FRACTION;
   const faceUpDefault = cardHeight * FACE_UP_DEFAULT_FRACTION;
-  const faceUpTopMin = cardHeight * FACE_UP_MIN_LEGIBLE_FRACTION;
   const faceUpInteriorMin = cardHeight * FACE_UP_INTERIOR_MIN_FRACTION;
   const faceDownMin = cardHeight * FACE_DOWN_MIN_FRACTION;
+  const faceUpTopTarget = hasTopGap ? cardHeight * FACE_UP_TOP_FRACTION : faceUpDefault;
 
-  const allFaceUpAtDefault = (topGapCount + interiorFu) * faceUpDefault;
+  const remainingForOthers = availableExtra - topGapCount * faceUpTopTarget;
 
-  if (fd * faceDownDefault + allFaceUpAtDefault <= availableExtra) {
-    return { faceDownStep: faceDownDefault, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
+  if (fd * faceDownDefault + interiorFu * faceUpDefault <= remainingForOthers) {
+    return { faceDownStep: faceDownDefault, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep: faceUpDefault };
   }
 
   if (fd > 0) {
-    const neededFaceDown = (availableExtra - allFaceUpAtDefault) / fd;
+    const neededFaceDown = (remainingForOthers - interiorFu * faceUpDefault) / fd;
     if (neededFaceDown >= faceDownMin) {
-      return { faceDownStep: neededFaceDown, faceUpTopStep: faceUpDefault, faceUpInteriorStep: faceUpDefault };
+      return { faceDownStep: neededFaceDown, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep: faceUpDefault };
     }
   }
   const faceDownStep = fd > 0 ? faceDownMin : 0;
 
   if (interiorFu > 0) {
-    const neededInterior = (availableExtra - fd * faceDownStep - topGapCount * faceUpDefault) / interiorFu;
+    const neededInterior = (remainingForOthers - fd * faceDownStep) / interiorFu;
     if (neededInterior >= faceUpInteriorMin) {
-      return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep: neededInterior };
+      return { faceDownStep, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep: neededInterior };
     }
   }
   const faceUpInteriorStep = interiorFu > 0 ? faceUpInteriorMin : faceUpDefault;
 
   if (topGapCount === 0) {
-    return { faceDownStep, faceUpTopStep: faceUpDefault, faceUpInteriorStep };
+    return { faceDownStep, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep };
   }
   const neededTop = availableExtra - fd * faceDownStep - interiorFu * faceUpInteriorStep;
-  if (neededTop >= faceUpTopMin) {
-    return { faceDownStep, faceUpTopStep: neededTop, faceUpInteriorStep };
+  if (neededTop >= faceUpTopTarget) {
+    return { faceDownStep, faceUpTopStep: faceUpTopTarget, faceUpInteriorStep };
   }
   return { faceDownStep, faceUpTopStep: Math.max(HARD_FLOOR_PX, neededTop), faceUpInteriorStep };
 }
