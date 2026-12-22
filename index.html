@@ -45,8 +45,14 @@
 
   <!-- A drawn icon rather than the Unicode arrow (&#8630;) this used to be - that glyph falls
        back to wildly different system symbol fonts across platforms (notably iOS), rendering
-       far larger and lighter-weight than everywhere else. This renders identically everywhere. -->
-  <button id="undoButton" title="Undo (U)"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg></span><span class="label">Undo</span></button>
+       far larger and lighter-weight than everywhere else. This renders identically everywhere.
+       viewBox is cropped close to the path's own bounding box (x:2-22.47, y:7-16) rather than
+       the usual 0 0 24 24 - the glyph only fills part of a full 24x24 grid, which otherwise
+       renders small with a lot of dead air around it once scaled into this icon's square box.
+       Width is what actually controls the rendered size here (this shape is wider than it is
+       tall, and `meet` scales to whichever dimension is more constraining), so it's cropped
+       tighter than height - padded by just enough to safely clear the curves' own bounds. -->
+  <button id="undoButton" title="Undo (U)"><span class="icon"><svg viewBox="1.7 6 21.1 11" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg></span><span class="label">Undo</span></button>
   <button id="hintButton" title="Hint (H)"><span class="icon">?</span><span class="label">Hint</span></button>
 
   <div id="settingsPanel" class="settingsPanel" hidden>
