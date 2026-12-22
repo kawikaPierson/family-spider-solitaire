@@ -218,10 +218,101 @@ async function restartGame() {
   animateInitialDeal();
 }
 
+const UNDO_TRAVEL_MS = 140; // a little snappier than a committed move's 200ms travel - reversing should read as quick
+const UNDO_STOCK_RETURN_MS = 160; // likewise faster than a deal's 220ms arrival
+
+// id -> column index, for every face-up-or-not card currently in the tableau. Comparing this
+// map between two states (rather than trusting a stored move object, which history doesn't
+// keep) is enough to tell what an undo should visibly fly: a card whose column index changed
+// moved within the tableau; a card that's in `current` but missing entirely from `previous`'s
+// tableau came from the stock (a deal being reversed). A card missing from `current` instead
+// (reappearing, e.g. a completed run being un-completed) has nothing on screen to fly from, so
+// it's left to the normal re-render.
+function cardColumnLocations(state) {
+  const locations = new Map();
+  state.columns.forEach((column, columnIndex) => {
+    column.forEach((card) => locations.set(card.id, columnIndex));
+  });
+  return locations;
+}
+
+function diffForUndo(current, previous) {
+  const currentLocations = cardColumnLocations(current);
+  const previousLocations = cardColumnLocations(previous);
+  const tableauIds = [];
+  const stockReturnIds = [];
+  for (const [id, fromColumn] of currentLocations) {
+    const toColumn = previousLocations.get(id);
+    if (toColumn === undefined) stockReturnIds.push(id);
+    else if (toColumn !== fromColumn) tableauIds.push(id);
+  }
+  return { tableauIds, stockReturnIds };
+}
+
+// Mirrors animateStockDeparture, but in reverse and from an arbitrary tableau position: flies
+// an already-detached clone of a just-undealt card from where it sat in the tableau back
+// toward the stock, shrinking and fading out rather than landing - the stock pile only shows
+// as a layer count, so there's no real per-card destination to land ON.
+function animateStockReturnCard(clonedEl, fromRect) {
+  const toRect = stockEl.getBoundingClientRect();
+  Object.assign(clonedEl.style, {
+    position: 'fixed',
+    left: `${fromRect.left}px`,
+    top: `${fromRect.top}px`,
+    width: `${fromRect.width}px`,
+    height: `${fromRect.height}px`,
+    margin: '0',
+    transform: 'none',
+    transition: 'none',
+    zIndex: '45',
+    pointerEvents: 'none',
+  });
+  document.body.appendChild(clonedEl);
+  const dx = toRect.left - fromRect.left;
+  const dy = toRect.top - fromRect.top;
+  requestAnimationFrame(() => {
+    clonedEl.style.transition = `transform ${UNDO_STOCK_RETURN_MS}ms ease-in, opacity ${UNDO_STOCK_RETURN_MS}ms ease-in`;
+    clonedEl.style.transform = `translate(${dx}px, ${dy}px) scale(0.6)`;
+    clonedEl.style.opacity = '0';
+  });
+  setTimeout(() => clonedEl.remove(), UNDO_STOCK_RETURN_MS + 40);
+}
+
 function undo() {
   if (history.length === 0) return;
-  gameState = history.pop();
+  const current = gameState;
+  const previous = history[history.length - 1];
+
+  if (prefersReducedMotion()) {
+    history.pop();
+    gameState = previous;
+    render();
+    return;
+  }
+
+  const { tableauIds, stockReturnIds } = diffForUndo(current, previous);
+  const tableauOldRects = new Map();
+  for (const id of tableauIds) {
+    const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
+    if (el) tableauOldRects.set(id, el.getBoundingClientRect());
+  }
+  // Clone (and capture the rect of) each returning-to-stock card now, while it still exists
+  // in the tableau DOM - after render() below it won't be there to find anymore.
+  const stockReturns = [];
+  for (const id of stockReturnIds) {
+    const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
+    if (el) stockReturns.push({ clone: el.cloneNode(true), rect: el.getBoundingClientRect() });
+  }
+
+  history.pop();
+  gameState = previous;
   render();
+
+  for (const [id, oldRect] of tableauOldRects) {
+    const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
+    if (el) flipCardFromRect(el, oldRect, { durationMs: UNDO_TRAVEL_MS });
+  }
+  stockReturns.forEach(({ clone, rect }) => animateStockReturnCard(clone, rect));
 }
 
 // Applies a move (or stock deal) as one undoable transaction, then re-renders. For a
