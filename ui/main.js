@@ -135,17 +135,15 @@ function saveCurrentAsDefault() {
   }
 }
 
-// ---- The in-progress game itself: persisted so a reload - a service-worker update
-// applying, an accidental refresh, closing and reopening the browser - resumes the same
-// game instead of silently discarding it and dealing a new one. Deliberately keeps only the
-// current position, not the undo history: Undo being unavailable after a reload is a minor,
-// rare inconvenience next to the alternative of ever-growing storage for every past state
-// of every session. ----
+// ---- The in-progress game itself (position AND undo history): persisted so a reload - a
+// service-worker update applying, an accidental refresh, closing and reopening the browser -
+// resumes exactly where play left off, Undo included, instead of silently discarding it and
+// dealing a new one. ----
 const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
 
 function persistGameSession() {
   try {
-    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify(gameState));
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history }));
   } catch {
     // Storage unavailable (private browsing, quota, etc.) - resuming just won't be possible
     // next time; nothing about the current session depends on it.
@@ -159,7 +157,8 @@ function loadSavedGameSession() {
     const saved = JSON.parse(raw);
     // Minimal shape check - a corrupt or outdated-format entry is treated as "nothing to
     // resume" rather than risking handing a malformed state to the engine.
-    if (!saved || !Array.isArray(saved.columns) || !Array.isArray(saved.stock)) return null;
+    if (!saved || !Array.isArray(saved.gameState?.columns) || !Array.isArray(saved.gameState?.stock)) return null;
+    if (!Array.isArray(saved.history)) return null;
     return saved;
   } catch {
     return null;
@@ -1369,10 +1368,9 @@ applyRootAttributes();
 
 const savedSession = loadSavedGameSession();
 if (savedSession) {
-  // Resume exactly where play left off - no fresh deal, no animation, just the board as it
-  // was. The undo stack doesn't survive a reload (see loadSavedGameSession's comment above).
-  gameState = savedSession;
-  history = [];
+  // Resume exactly where play left off - no fresh deal, no animation, undo stack intact.
+  gameState = savedSession.gameState;
+  history = savedSession.history;
   render();
 } else {
   startNewGame();
