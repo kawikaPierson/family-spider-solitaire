@@ -1115,11 +1115,16 @@ function playHintSequence(moves, index) {
 }
 
 // Only demonstrates the top of a run - picking up a shorter suffix would split an already-
-// correct run apart, which nobody wants shown, even if the full run has nowhere to go.
-// Different destinations for the same cardIndex are a real choice, not a split, so all of
-// those are kept.
+// correct run apart, which nobody wants shown, even if the full run has nowhere to go. Also
+// drops moves onto an empty column - almost any card can go there, so it's rarely the
+// insightful suggestion a hint should be, and showing it for every pickup would crowd out the
+// destinations that actually matter. Different non-empty destinations for the same cardIndex
+// are a real choice, not a split, so all of those are kept.
 function filterHintMoves(moves) {
-  return moves.filter((move) => move.cardIndex === 0 || !isPickupStart(gameState, move.from, move.cardIndex - 1));
+  return moves.filter(
+    (move) => (move.cardIndex === 0 || !isPickupStart(gameState, move.from, move.cardIndex - 1))
+      && gameState.columns[move.to].length > 0
+  );
 }
 
 function showHint() {
