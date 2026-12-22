@@ -133,24 +133,29 @@ html, body {
 }
 
 #stockRow {
+  position: relative; /* positioning context for #dealLabel, overlaid directly on the stock art below */
   display: flex;
   align-items: center;
-  /* About one character's width - renderStock() fans every layer LEFTWARD from the
-     frontmost (rightmost) one, so the stock's right edge sits in the same place
-     regardless of how many deals remain, and "Deal" can sit right up against it. */
-  gap: 0.2rem;
   cursor: pointer;
 }
 
-/* A plain text label reads as "this is a button" more reliably than size alone does -
-   ties into the same brass accent used for borders/buttons elsewhere in the bar. */
+/* A plain text label reads as "this is a button" more reliably than size alone does. Sits
+   directly on top of the stock art itself - not beside it - so the whole thing reads as one
+   button rather than two things next to each other. Not a child of #stock because
+   renderStock() wipes and rebuilds #stock's own contents on every render. */
 #dealLabel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-size: 0.85em;
   color: var(--brass);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 4px rgba(0, 0, 0, 0.7);
   white-space: nowrap;
+  pointer-events: none; /* #stockRow itself already handles the click */
 }
 
 /* Portrait's top bar left-aligns the stock pile (see the two-row #topBar grid below) with
