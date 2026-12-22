@@ -1,0 +1,10 @@
+{
+  "name": "family-spider-solitaire",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A calm, offline-first Spider Solitaire PWA for the family.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
