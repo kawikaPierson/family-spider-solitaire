@@ -46,6 +46,7 @@ const settingsPanelEl = document.getElementById('settingsPanel');
 const settingsBackdropEl = document.getElementById('settingsBackdrop');
 const undoHotkeyButton = document.getElementById('undoHotkeyButton');
 const hintHotkeyButton = document.getElementById('hintHotkeyButton');
+const hotkeysSection = document.getElementById('hotkeysSection');
 const themeSelect = document.getElementById('themeSelect');
 const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
@@ -1046,6 +1047,12 @@ function openSettings() {
   refreshUpdateStatus();
   refreshBuildVersion();
 }
+
+// Rebindable hotkeys make no sense on a touch-primary device - there's no physical keyboard
+// to press "U" or "H" on. `pointer: coarse` (the device's primary pointer, not just whether
+// it happens to support touch at all) is the standard way to detect that, without guessing
+// from a user-agent string.
+if (window.matchMedia('(pointer: coarse)').matches) hotkeysSection.hidden = true;
 
 // Which hotkey action (if any) is currently waiting for its next keypress to rebind to,
 // and the button that should reflect it - generalized so Undo and Hint (and future
