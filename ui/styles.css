@@ -339,18 +339,26 @@ html, body {
        right below it there. */
     height: clamp(67px, 19.2vw, 112px);
     font-size: clamp(2.9rem, 13vw, 4.8rem);
-    /* Undo's icon is 50% bigger than Hint's (see .icon below), which would otherwise push
-       its label lower than Hint's - pin both labels to a fixed bottom row instead. */
-    display: grid;
-    grid-template-rows: 1fr auto;
-    justify-items: center;
-    gap: 0;
   }
+  /* Undo's icon is 50% bigger than Hint's (see .icon below), which would otherwise push its
+     label lower than Hint's if both were just centered as one block. Positioning icon and
+     label explicitly (relative to the button, already position:fixed) pins both labels to
+     the exact same height with real breathing room below them, and lets each icon center
+     itself in whatever space is left above its own label - independent of font-size. */
   #undoButton .icon, #hintButton .icon {
-    align-self: center;
+    position: absolute;
+    inset: 0 0 0.45em 0;
+    margin-top: 0; /* cancels the base rule's -0.18em nudge, which was for the old flex layout */
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   #undoButton .label, #hintButton .label {
-    align-self: end;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0.14em;
+    text-align: center;
   }
 }
 
