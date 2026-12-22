@@ -118,6 +118,13 @@ export function isPickupStart(state, column, cardIndex) {
   return isValidPickup(state.columns[column], cardIndex);
 }
 
+// An empty column accepts anything; a non-empty one only accepts a card ranked exactly one
+// below its own exposed card, regardless of suit.
+function destinationAccepts(destination, card) {
+  if (destination.length === 0) return true;
+  return destination[destination.length - 1].rank === card.rank + 1;
+}
+
 // Enumerates every legal move from the given state: every (source column, pickup position,
 // destination column) combination that the rules allow, plus a "deal" move when the stock
 // still has cards and the empty-column rule permits dealing right now.
@@ -133,10 +140,7 @@ export function legalMoves(state) {
       const movingCard = column[cardIndex];
       for (let to = 0; to < COLUMN_COUNT; to++) {
         if (to === from) continue;
-        const destination = columns[to];
-        const destinationIsEmpty = destination.length === 0;
-        const destinationAcceptsRank = !destinationIsEmpty && destination[destination.length - 1].rank === movingCard.rank + 1;
-        if (destinationIsEmpty || destinationAcceptsRank) {
+        if (destinationAccepts(columns[to], movingCard)) {
           moves.push({ type: 'move', from, cardIndex, to });
         }
       }
@@ -210,9 +214,7 @@ export function applyMove(state, move) {
   }
   const movingCards = column.slice(cardIndex);
   const destination = state.columns[to];
-  const destinationIsEmpty = destination.length === 0;
-  const destinationAcceptsRank = !destinationIsEmpty && destination[destination.length - 1].rank === movingCards[0].rank + 1;
-  if (!destinationIsEmpty && !destinationAcceptsRank) {
+  if (!destinationAccepts(destination, movingCards[0])) {
     throw new Error('Illegal move: destination does not accept this run');
   }
 
@@ -268,8 +270,4 @@ export function stateKey(state) {
 
 export function serialize(state) {
   return JSON.stringify(state);
-}
-
-export function deserialize(record) {
-  return JSON.parse(record);
 }

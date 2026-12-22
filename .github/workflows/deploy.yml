@@ -26,11 +26,12 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
-      # Regenerates sw-precache-manifest.js and stamps service-worker.js's BUILD_ID here,
-      # in CI, rather than trusting that whoever committed last remembered to run this
-      # locally - a missed run would silently ship a cache version that doesn't actually
-      # match what's precached, breaking update detection without any visible error.
+      # Regenerated here so a missed local run can't ship a stale cache version (see
+      # service-worker.js's BUILD_ID comment for why that matters).
       - run: npm run generate-sw-manifest
+      # node_modules (sharp's prebuilt binaries, ~30MB) has no reason to be on the live site -
+      # it was only needed for the generate step above.
+      - run: rm -rf node_modules
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

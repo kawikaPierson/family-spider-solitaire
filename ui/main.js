@@ -2,7 +2,7 @@
 // or a touch/click tap - both funnel through the same Pointer Events path) into engine
 // moves. All game-session bookkeeping that ISN'T part of the rules themselves - undo
 // history, drag state, hotkeys - lives here, not in the engine.
-import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart } from '../engine/spiderEngine.js';
+import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart, GAME_STATE_VERSION } from '../engine/spiderEngine.js';
 import { FACE_DECKS, cardArtPath } from '../assets/cardArt/faceDeckRegistry.js';
 import { CARD_BACKS, backArtPath } from '../assets/cardArt/backRegistry.js';
 import { buildCardBackSvg } from '../assets/cardArt/cardBack.js';
@@ -16,8 +16,7 @@ let history = [];
 let pendingPointer = null; // tracks one pointerdown-to-pointerup gesture, tap or drag
 let hotkeys = { undo: 'u', hint: 'h' };
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
-// current game immediately rather than waiting for the next new game. Any back can be
-// paired with any face deck or theme; nothing here restricts those combinations.
+// current game immediately rather than waiting for the next new game.
 let appearance = {
   theme: 'light',
   background: 'green-felt',
@@ -25,7 +24,7 @@ let appearance = {
   back: 'spider-silk',
   handedness: 'right',
   portraitSingleRow: false, // default: split the portrait tableau into two rows of five
-  reducedMotion: false, // an explicit in-app "no motion" choice, independent of the OS setting
+  reducedMotion: false,
 };
 
 // True if EITHER the OS-level prefers-reduced-motion is set, OR the player has explicitly
@@ -34,7 +33,7 @@ let appearance = {
 function prefersReducedMotion() {
   return appearance.reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-let columnLayoutMetrics = []; // per-column {cardHeight, faceUpStep, faceDownStep}, refreshed each render; hints reuse it to land precisely
+let columnLayoutMetrics = []; // per-column faceUpTopStep, refreshed each render; hints reuse it to land precisely
 let hintAnimating = false; // true while a Hint sequence is playing through its moves
 
 const boardEl = document.getElementById('board');
@@ -42,6 +41,7 @@ const stockEl = document.getElementById('stock');
 const statusEl = document.getElementById('status');
 const undoButton = document.getElementById('undoButton');
 const completedRowEl = document.getElementById('completedRow');
+const settingsButton = document.getElementById('settingsButton');
 const settingsPanelEl = document.getElementById('settingsPanel');
 const settingsBackdropEl = document.getElementById('settingsBackdrop');
 const undoHotkeyButton = document.getElementById('undoHotkeyButton');
@@ -51,6 +51,7 @@ const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const backSelect = document.getElementById('backSelect');
 const handednessSelect = document.getElementById('handednessSelect');
+const suitCountSelect = document.getElementById('suitCountSelect');
 const allowEmptyDealCheckbox = document.getElementById('allowEmptyDealCheckbox');
 const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
 const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
@@ -105,19 +106,19 @@ function loadSavedDefaults() {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
-    return null; // corrupt or inaccessible storage - just fall back to the hardcoded defaults
+    // Corrupt storage, private browsing, quota, etc. - localStorage failures throughout this
+    // file all fail silently the same way, since nothing here is ever critical to gameplay.
+    return null;
   }
 }
 
-// Applies a previously-saved settings object to the live UI state, before the first
-// render. Separate from loadSavedDefaults() so "Save as Default" can reuse neither of
-// them, just currentRuleSelections() and the live `appearance`/`hotkeys`.
+// Applies a previously-saved settings object to the live UI state, before the first render.
 function applySavedDefaults(saved) {
   if (saved.appearance) appearance = { ...appearance, ...saved.appearance };
   if (saved.hotkeys) hotkeys = { ...hotkeys, ...saved.hotkeys };
   if (saved.rules) {
-    document.getElementById('suitCountSelect').value = String(saved.rules.suitCount);
-    document.getElementById('allowEmptyDealCheckbox').checked = Boolean(saved.rules.allowDealOnEmptyColumn);
+    suitCountSelect.value = String(saved.rules.suitCount);
+    allowEmptyDealCheckbox.checked = Boolean(saved.rules.allowDealOnEmptyColumn);
   }
   undoHotkeyButton.textContent = hotkeys.undo.toUpperCase();
   hintHotkeyButton.textContent = hotkeys.hint.toUpperCase();
@@ -131,8 +132,7 @@ function saveCurrentAsDefault() {
     saveDefaultsButton.textContent = 'Saved!';
     setTimeout(() => { saveDefaultsButton.textContent = original; }, 1200);
   } catch {
-    // Storage unavailable (private browsing, quota, etc.) - saving defaults just isn't
-    // possible right now; nothing in the current game depends on it, so fail quietly.
+    // See loadSavedDefaults above - same silent-fail reasoning.
   }
 }
 
@@ -146,8 +146,8 @@ function persistGameSession() {
   try {
     localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history }));
   } catch {
-    // Storage unavailable (private browsing, quota, etc.) - resuming just won't be possible
-    // next time; nothing about the current session depends on it.
+    // Same silent-fail reasoning as loadSavedDefaults above - resuming next time just won't
+    // be possible.
   }
 }
 
@@ -156,9 +156,11 @@ function loadSavedGameSession() {
     const raw = localStorage.getItem(GAME_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const saved = JSON.parse(raw);
-    // Minimal shape check - a corrupt or outdated-format entry is treated as "nothing to
-    // resume" rather than risking handing a malformed state to the engine.
+    // Minimal shape + version check - a corrupt, outdated-format, or pre-version entry is
+    // treated as "nothing to resume" rather than risking handing a malformed or
+    // differently-shaped state to the engine.
     if (!saved || !Array.isArray(saved.gameState?.columns) || !Array.isArray(saved.gameState?.stock)) return null;
+    if (saved.gameState.version !== GAME_STATE_VERSION) return null;
     if (!Array.isArray(saved.history)) return null;
     return saved;
   } catch {
@@ -177,15 +179,14 @@ function randomSeed() {
 }
 
 function currentRuleSelections() {
-  const suitCount = Number(document.getElementById('suitCountSelect').value);
+  const suitCount = Number(suitCountSelect.value);
   const allowDealOnEmptyColumn = allowEmptyDealCheckbox.checked;
   return { suitCount, allowDealOnEmptyColumn };
 }
 
 // Unlike suit count (which can't change without a whole new deck/shuffle, so it's New-Game
 // only), this rule is just a permission check - safe to apply to the game already in
-// progress immediately, the same way appearance settings do, rather than silently having
-// no effect until the next New Game as it did before.
+// progress immediately, the same way appearance settings do.
 function onAllowEmptyDealChange() {
   if (!gameState) return;
   gameState = { ...gameState, rules: { ...gameState.rules, allowDealOnEmptyColumn: allowEmptyDealCheckbox.checked } };
@@ -267,14 +268,15 @@ function playDealSound() {
 
 const DEAL_CARD_STAGGER_MS = 45; // gap between each successively-dealt card starting its flight in
 
-// Makes `el` appear to travel from `fromRect` to wherever it's already been laid out on
-// screen, via the same FLIP technique as a committed move's travel (capture-invert-play) -
-// just with a synthetic "from" (the stock pile) instead of the card's own previous position
-// on the board, since a just-dealt card never had one.
-function flipCardFromRect(el, fromRect) {
+// Shared FLIP technique (capture-invert-play) for every card-travel animation in the app:
+// committed moves, hints, and dealt cards. `fromRect` is either the card's own previous
+// board position (a committed move) or a synthetic one - the stock pile - for a card that
+// never had a real previous position.
+function flipCardFromRect(el, fromRect, { durationMs = 200 } = {}) {
   const toRect = el.getBoundingClientRect();
   const dx = fromRect.left - toRect.left;
   const dy = fromRect.top - toRect.top;
+  if (dx === 0 && dy === 0) return;
   el.style.visibility = '';
   el.style.zIndex = '30';
   el.style.transition = 'none';
@@ -282,7 +284,7 @@ function flipCardFromRect(el, fromRect) {
   el.getBoundingClientRect(); // force a reflow so the "from" position actually paints...
   requestAnimationFrame(() => {
     // ...before this "to" change is what actually gets transitioned.
-    el.style.transition = 'transform 220ms ease-out';
+    el.style.transition = `transform ${durationMs}ms ease-out`;
     el.style.transform = 'translate(0px, 0px)';
   });
   el.addEventListener('transitionend', () => {
@@ -301,7 +303,7 @@ function animateDealArrival(dealtCardIds, originRect) {
     const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
     if (!el) return; // e.g. it completed a run and was removed again immediately - nothing to animate
     el.style.visibility = 'hidden';
-    setTimeout(() => flipCardFromRect(el, originRect), i * DEAL_CARD_STAGGER_MS);
+    setTimeout(() => flipCardFromRect(el, originRect, { durationMs: 220 }), i * DEAL_CARD_STAGGER_MS);
   });
 }
 
@@ -325,12 +327,12 @@ function initialDealOrder(columns) {
 // instant this returns; only the visual arrival is staggered after that.
 function animateInitialDeal() {
   render();
+  playSound('redeal');
   if (prefersReducedMotion()) return;
   const stockRect = stockEl.getBoundingClientRect();
   const dealtCardIds = initialDealOrder(gameState.columns).map((card) => card.id);
   animateDealArrival(dealtCardIds, stockRect);
 }
-
 
 // Runs `applyStateChange` (which re-renders the board) and, for every card id in
 // `movingCardIds`, animates that card's element from where it was on screen before the
@@ -351,26 +353,7 @@ function animateCardTravel(movingCardIds, applyStateChange) {
   if (reduceMotion) return;
   for (const [id, oldRect] of oldRects) {
     const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
-    if (!el) continue;
-    const newRect = el.getBoundingClientRect();
-    const dx = oldRect.left - newRect.left;
-    const dy = oldRect.top - newRect.top;
-    if (dx === 0 && dy === 0) continue;
-
-    el.style.zIndex = '30'; // lift above whatever it travels over mid-flight
-    el.style.transition = 'none';
-    el.style.transform = `translate(${dx}px, ${dy}px)`;
-    el.getBoundingClientRect(); // force a reflow so the "from" position actually paints...
-    requestAnimationFrame(() => {
-      // ...before this "to" change is what actually gets transitioned.
-      el.style.transition = 'transform 200ms ease-out';
-      el.style.transform = 'translate(0px, 0px)';
-    });
-    el.addEventListener('transitionend', () => {
-      el.style.transition = '';
-      el.style.transform = '';
-      el.style.zIndex = '';
-    }, { once: true });
+    if (el) flipCardFromRect(el, oldRect);
   }
 }
 
@@ -379,10 +362,10 @@ function animateCardTravel(movingCardIds, applyStateChange) {
 // Scores a candidate destination column for a given moving card: continuing a same-suit
 // run outranks a mixed-suit landing, which outranks dropping onto an empty column - this
 // mirrors the spec's visible-state-only destination ranking.
-function scoreDestination(column, destination) {
+function scoreDestination(card, destination) {
   if (destination.length === 0) return 0;
   const exposed = destination[destination.length - 1];
-  return exposed.suit === column.suit ? 2 : 1;
+  return exposed.suit === card.suit ? 2 : 1;
 }
 
 // Given every legal {from, cardIndex, to} move for one specific pickup, returns the single
@@ -419,19 +402,16 @@ function cardBackHtml() {
   return `<img class="cardBackArt" src="${path}" alt="" draggable="false" />`;
 }
 
-// Builds one card element (face-up art or back art), tagged with the data it needs for
-// click/drag handling and for the overlap styling rule (less overlap for a card whose
-// predecessor is face-down, more for one whose predecessor is face-up).
-function buildCardElement(card, column, cardIndex, previousCard) {
+// Builds one card element (face-up art or back art), tagged with the data click/drag
+// handling needs. Overlap spacing itself is applied separately, as an inline marginTop, by
+// applyDynamicOverlap - not by anything here.
+function buildCardElement(card, column, cardIndex) {
   const el = document.createElement('div');
   el.className = 'card';
   el.dataset.column = String(column);
   el.dataset.cardIndex = String(cardIndex);
   el.dataset.cardId = String(card.id); // stable across renders - how the travel animation finds "the same card" before and after a move
   el.innerHTML = card.faceUp ? cardFaceHtml(card) : cardBackHtml();
-  if (previousCard) {
-    el.classList.add(previousCard.faceUp ? 'afterFaceUp' : 'afterFaceDown');
-  }
   // A face-up card that ISN'T a legal pickup (the suited descending run above it breaks
   // here) is visibly dimmed - purely from what's already on screen, no hidden information.
   if (card.faceUp && !isPickupStart(gameState, column, cardIndex)) {
@@ -456,7 +436,7 @@ function renderBoard() {
     columnEl.className = 'column';
     columnEl.dataset.column = String(columnIndex);
     column.forEach((card, cardIndex) => {
-      columnEl.appendChild(buildCardElement(card, columnIndex, cardIndex, column[cardIndex - 1]));
+      columnEl.appendChild(buildCardElement(card, columnIndex, cardIndex));
     });
     boardEl.appendChild(columnEl);
     return columnEl;
@@ -469,12 +449,9 @@ function renderBoard() {
 // there's no reason to spread face-up cards out any further even if space allows it.
 const FACE_DOWN_DEFAULT_FRACTION = 0.157;
 const FACE_UP_DEFAULT_FRACTION = 0.343;
-// The run's own top card - the one you actually need to read to know what you'd be picking
-// up - gets full default spacing for as long as there's room, same as everything else; it
-// only compresses, as a LAST resort after face-down and interior cards are already maxed
-// out, down to (but not below) this floor - about two-thirds of the default, which is still
-// enough room for even the widest common label ("Q"), checked by eye. A short column with
-// plenty of space should never shrink this just because the run happens to be 2+ cards.
+// Floor for the run's own top card - the one you actually need to read to know what you'd
+// be picking up. Two-thirds of the default is still enough room for even the widest common
+// label ("Q"), checked by eye. See the cascade below for when this actually gets reached.
 const FACE_UP_TOP_MIN_FRACTION = FACE_UP_DEFAULT_FRACTION * (2 / 3);
 const FACE_UP_INTERIOR_MIN_FRACTION = 0.08; // cards between the run's top and its exposed bottom card don't individually need to stay legible - their identity is implied by the run - so they can compress much further
 const FACE_DOWN_MIN_FRACTION = 0.05; // identity doesn't matter face-down - just presence/count
@@ -493,16 +470,16 @@ function movableRunStartIndex(columnIndex, column) {
 }
 
 // A column's face-down cards are always a contiguous prefix (the invariant the engine
-// itself maintains) - this just finds where that prefix ends. hasTopGap is false when the
+// itself maintains) - this just finds where that prefix ends. topGapCount is 0 when the
 // movable run is just the one exposed card by itself - nothing covers it, so there's no
 // "top of run" gap to protect at all.
 function countStepTypes(column, runStartIndex) {
   const faceDownCount = column.findIndex((card) => card.faceUp);
   const fd = faceDownCount < 0 ? 0 : faceDownCount;
   const fu = Math.max(0, column.length - 1 - fd);
-  const hasTopGap = runStartIndex < column.length - 1;
-  const interiorFu = hasTopGap ? fu - 1 : fu;
-  return { fd, hasTopGap, interiorFu };
+  const topGapCount = runStartIndex < column.length - 1 ? 1 : 0;
+  const interiorFu = fu - topGapCount;
+  return { fd, topGapCount, interiorFu };
 }
 
 // The priority cascade this column's spacing follows, in order:
@@ -523,8 +500,7 @@ function countStepTypes(column, runStartIndex) {
 //    Everything else has already been squeezed to its own minimum first, so this should
 //    practically never fire.
 function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
-  const { fd, hasTopGap, interiorFu } = countStepTypes(column, runStartIndex);
-  const topGapCount = hasTopGap ? 1 : 0;
+  const { fd, topGapCount, interiorFu } = countStepTypes(column, runStartIndex);
   const faceDownDefault = cardHeight * FACE_DOWN_DEFAULT_FRACTION;
   const faceUpDefault = cardHeight * FACE_UP_DEFAULT_FRACTION;
   const faceUpInteriorMin = cardHeight * FACE_UP_INTERIOR_MIN_FRACTION;
@@ -633,7 +609,7 @@ function applyDynamicOverlap(columnEls) {
       cardEl.style.marginTop = `${step - cardHeight}px`;
     });
 
-    return { cardHeight, faceUpStep: faceUpTopStep, faceDownStep };
+    return faceUpTopStep;
   });
 }
 
@@ -720,8 +696,8 @@ function renderStatus() {
   statusEl.className = 'status';
 }
 
-// ---- Tapping a card: unlike the old select-then-pick-a-destination flow, a tap now
-// immediately commits to whatever the best legal destination is, if one exists. ----
+// ---- Tapping a card immediately commits to whatever the best legal destination is, if one
+// exists. ----
 
 function handleCardTap(columnIndex, cardIndex) {
   if (cardIndex === null) return; // tapped empty space - nothing to pick up
@@ -794,7 +770,7 @@ function buildDragGhost(cardElements, pointerEvent) {
 // Runs about twice as fast as a normal committed move's travel animation (200ms), since
 // playing through a whole list needs to stay snappy. ----
 
-const HINT_TRAVEL_MS = 160; // quick, but not as extreme as the original 100ms
+const HINT_TRAVEL_MS = 160;
 const HINT_HOLD_MS = 500; // a real pause at the destination to register where it landed
 const HINT_REDUCED_MOTION_FLASH_MS = 500;
 
@@ -810,7 +786,7 @@ function computeHintTargetPosition(toColumn) {
     return { left: rect.left, top: rect.top };
   }
   const lastCardRect = destColumnEl.lastElementChild.getBoundingClientRect();
-  return { left: lastCardRect.left, top: lastCardRect.top + columnLayoutMetrics[toColumn].faceUpStep };
+  return { left: lastCardRect.left, top: lastCardRect.top + columnLayoutMetrics[toColumn] };
 }
 
 // Demonstrates one move (there and back), then calls onDone - the caller chains these to
@@ -864,14 +840,10 @@ function playHintSequence(moves, index) {
   animateHintMove(moves[index], () => playHintSequence(moves, index + 1));
 }
 
-// Within one column's movable run, every suffix of it is its own legal pickup (a smaller
-// cardIndex moves more of the run; a larger one peels off only its tail) - but picking up
-// anything short of the whole thing splits an already-correctly-sequenced same-suit run in
-// two, leaving part of it behind. Nobody actually wants that demonstrated, even when the
-// full run itself has nowhere to go right now - a move is only kept when there's no deeper
-// valid pickup in the same column, i.e. it's already the top of its run; this never falls
-// back to showing a split as a consolation. Different destinations for one qualifying
-// cardIndex are a real choice, not a split, so all of those are kept.
+// Only demonstrates the top of a run - picking up a shorter suffix would split an already-
+// correct run apart, which nobody wants shown, even if the full run has nowhere to go.
+// Different destinations for the same cardIndex are a real choice, not a split, so all of
+// those are kept.
 function filterHintMoves(moves) {
   return moves.filter((move) => move.cardIndex === 0 || !isPickupStart(gameState, move.from, move.cardIndex - 1));
 }
@@ -886,11 +858,8 @@ function showHint() {
 
 // x = column's horizontal center (column widths are uniform, so this is stable); y = the
 // column's top edge rather than its vertical center, since content height (card count)
-// varies column to column but every column in the same grid row shares the same top.
-// That makes y a clean row discriminator in the two-row portrait layout, while in a
-// single-row layout every candidate shares the same y - adding an identical offset to
-// every distance, which leaves their relative ranking (and therefore the result) exactly
-// as it was when this only compared x.
+// varies column to column but every column in the same grid row shares the same top - a
+// clean row discriminator in the two-row portrait layout.
 function columnPosition(columnIndex) {
   const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
   const rect = columnEl.getBoundingClientRect();
@@ -987,13 +956,24 @@ function onBoardPointerMove(event) {
   pending.ghost.style.top = `${event.clientY - pending.grabOffsetY}px`;
 }
 
-function onBoardPointerUp(event) {
-  const pending = pendingPointer;
-  if (!pending) return;
-  pending.captureEl.releasePointerCapture(pending.pointerId);
+// Shared by both ways a pointer gesture can end (a normal up, or the browser cancelling it
+// outright) - releasing capture is wrapped defensively since a cancelled pointer may already
+// be invalid by the time this runs.
+function detachPointerListeners(pending) {
+  try {
+    pending.captureEl.releasePointerCapture(pending.pointerId);
+  } catch {
+    // Already released/invalid - nothing left to clean up on the capture side.
+  }
   pending.captureEl.removeEventListener('pointermove', onBoardPointerMove);
   pending.captureEl.removeEventListener('pointerup', onBoardPointerUp);
   pending.captureEl.removeEventListener('pointercancel', onBoardPointerCancel);
+}
+
+function onBoardPointerUp(event) {
+  const pending = pendingPointer;
+  if (!pending) return;
+  detachPointerListeners(pending);
   pendingPointer = null;
 
   if (pending.dragging) {
@@ -1047,9 +1027,7 @@ function animateGhostReturn(pending) {
 function onBoardPointerCancel() {
   const pending = pendingPointer;
   if (!pending) return;
-  pending.captureEl.removeEventListener('pointermove', onBoardPointerMove);
-  pending.captureEl.removeEventListener('pointerup', onBoardPointerUp);
-  pending.captureEl.removeEventListener('pointercancel', onBoardPointerCancel);
+  detachPointerListeners(pending);
   if (pending.ghost) pending.ghost.remove();
   pendingPointer = null;
   render(); // restores visibility on any cards hidden mid-drag
@@ -1060,6 +1038,7 @@ function onBoardPointerCancel() {
 function openSettings() {
   settingsPanelEl.hidden = false;
   settingsBackdropEl.hidden = false;
+  settingsButton.setAttribute('aria-expanded', 'true');
   // Cheap to recheck all three, and this is the one place a player actually looks for any
   // of them - refreshUpdateStatus in particular is what hides a stale "update available"
   // row rather than leaving it sitting there forever once first shown.
@@ -1078,6 +1057,7 @@ const HOTKEY_ACTIONS = { undo, hint: showHint };
 function closeSettings() {
   settingsPanelEl.hidden = true;
   settingsBackdropEl.hidden = true;
+  settingsButton.setAttribute('aria-expanded', 'false');
   stopListeningForHotkey();
 }
 
@@ -1298,10 +1278,16 @@ async function refreshBuildVersion() {
   buildVersionText.textContent = version ? `Build: ${version}` : '';
 }
 
-// The source of truth for whether the update row should show at all - re-checked fresh
-// every time (not just trusted from whenever it last fired an event), so a stale or already-
-// resolved "update available" state never sits there showing a button with nothing real for
-// it to do.
+// A new worker installs and sits WAITING rather than activating immediately (see
+// service-worker.js) - the player decides when to reload, via Update Now, so an update can
+// never interrupt a game in progress. Two independent signals can notice the handover
+// actually completed - the browser's controllerchange event, and a polling backstop below
+// (iOS Safari in particular doesn't always fire controllerchange reliably) - guarded by one
+// shared flag so whichever notices first wins and the other is a no-op. The update row's
+// visibility is always re-verified fresh (refreshUpdateStatus), never just trusted from
+// whenever it last fired an event, so a stale "update available" state can't sit there with
+// nothing real for its button to do.
+
 async function refreshUpdateStatus() {
   if (!('serviceWorker' in navigator)) return;
   const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
@@ -1313,9 +1299,6 @@ async function refreshUpdateStatus() {
   }
 }
 
-// A new service worker is installed and WAITING, not yet active - see service-worker.js's own comment
-// on why it never calls skipWaiting() itself. Telling the player and letting them choose
-// when to reload keeps an update from ever interrupting a game in progress.
 let waitingWorker = null;
 
 function showUpdateAvailable(worker) {
@@ -1323,26 +1306,15 @@ function showUpdateAvailable(worker) {
   updateAvailableRow.hidden = false;
 }
 
-// Shared by both reload paths below (the normal controllerchange event, and the polling
-// backstop in onUpdateNowClick) so whichever notices first wins and the other is a no-op,
-// rather than each independently deciding to reload.
 let reloadedForUpdate = false;
 function reloadForUpdate() {
   if (reloadedForUpdate) return;
   reloadedForUpdate = true;
-  // The last thing done before the reload itself: clear the banner outright, rather than
-  // just trusting the fresh page load to start clean. The reload below then lands on
-  // registerServiceWorker() running again from scratch, which re-checks (refreshUpdateStatus)
-  // whether a genuinely new update is already waiting before ever showing this again - never
-  // assumes, always verifies fresh.
   updateAvailableRow.hidden = true;
   window.location.reload();
 }
 
 async function onUpdateNowClick() {
-  // Re-resolve the waiting worker fresh rather than trusting only the long-held
-  // `waitingWorker` closure variable - if it ever went stale (a second background update
-  // check, a worker that moved on without us noticing), this still finds the real one.
   const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
   const worker = registration?.waiting || waitingWorker;
   if (!worker) return;
@@ -1351,12 +1323,6 @@ async function onUpdateNowClick() {
   const controllerBeforeUpdate = navigator.serviceWorker.controller;
   worker.postMessage({ type: 'SKIP_WAITING' });
 
-  // controllerchange (registered once in registerServiceWorker, below) is the normal,
-  // correct way to notice the new worker has actually taken over. Some browsers - iOS
-  // Safari in particular has a history of this - don't always fire it reliably, though, so
-  // this polls the actual controller as a backstop rather than leaving a click with no way
-  // to ever finish if the event never comes. Checking the real controller (not a blind
-  // timer) still avoids reloading before the new worker has genuinely taken over.
   const deadline = Date.now() + 8000;
   const pollHandle = setInterval(() => {
     if (reloadedForUpdate) {
@@ -1388,11 +1354,7 @@ function registerServiceWorker() {
   window.addEventListener('load', async () => {
     try {
       const registration = await navigator.serviceWorker.register('./service-worker.js');
-      // Covers a waiting worker that already existed before this page even registered (a
-      // second tab opened after an update downloaded in the first one). Off by default
-      // (the row starts `hidden` in the markup) until this - or the periodic check below -
-      // actually finds something real.
-      refreshUpdateStatus();
+      refreshUpdateStatus(); // catches a worker that was already waiting (e.g. a second tab)
       registration.addEventListener('updatefound', () => {
         const installing = registration.installing;
         if (!installing) return;
@@ -1403,11 +1365,10 @@ function registerServiceWorker() {
         });
       });
 
-      // The browser only checks for a new service-worker.js on its own roughly once a day - far too
-      // rare for a session that might stay open a lot longer than that. Asking it to check
-      // again periodically (and whenever the tab comes back into view) is what actually
-      // adds the button back automatically once a real update exists, rather than only
-      // ever discovering one on the next full page load.
+      // The browser only checks for a new service-worker.js on its own roughly once a day -
+      // too rare for a session that stays open longer. Re-checking periodically, and
+      // whenever the tab regains focus, is what surfaces a real update without waiting for
+      // the next full page load.
       const checkForUpdate = () => registration.update().catch(() => {});
       setInterval(checkForUpdate, UPDATE_CHECK_INTERVAL_MS);
       document.addEventListener('visibilitychange', () => {
@@ -1415,8 +1376,7 @@ function registerServiceWorker() {
       });
     } catch {
       // Registration failed (unsupported context, blocked, etc.) - offline play and
-      // installability just aren't available this session; gameplay itself never depends
-      // on it.
+      // installability just aren't available this session.
     } finally {
       refreshOfflineStatus();
       refreshBuildVersion();
@@ -1432,7 +1392,7 @@ document.getElementById('newGameButton').addEventListener('click', startNewGame)
 document.getElementById('restartButton').addEventListener('click', restartGame);
 undoButton.addEventListener('click', undo);
 document.getElementById('hintButton').addEventListener('click', showHint);
-document.getElementById('settingsButton').addEventListener('click', openSettings);
+settingsButton.addEventListener('click', openSettings);
 document.getElementById('closeSettingsButton').addEventListener('click', closeSettings);
 settingsBackdropEl.addEventListener('click', closeSettings);
 undoHotkeyButton.addEventListener('click', () => startListeningForHotkey('undo'));

@@ -30,12 +30,8 @@
 
 * { box-sizing: border-box; }
 
-/* [hidden] in the UA stylesheet and a class selector like .settingsRow are equal
-   specificity, so without this, any element that's both hidden AND has a later
-   display-setting class rule (display:flex, in .settingsRow's case) renders visible
-   regardless of the hidden attribute - exactly what was making updateAvailableRow show
-   unconditionally. !important forces hidden to always win over any component's own
-   display value, which is the whole point of the attribute. */
+/* [hidden] ties in specificity with any class rule that sets its own `display` - !important
+   makes sure hidden always wins, which is the whole point of the attribute. */
 [hidden] { display: none !important; }
 
 html, body {
@@ -50,10 +46,9 @@ html, body {
      (like the Undo button) pinned to the right edge gets unreliable on mobile browsers
      once the page can scroll sideways, so this is a hard backstop, not just tidiness. */
   overflow-x: hidden;
-  /* Without this, swiping down from the top of the page on mobile triggers the browser's
-     native pull-to-refresh - which reloads the page and loses the game in progress (there's
-     no save-game persistence across a reload). This tells the browser an overscroll here is
-     just overscroll, never a refresh gesture. */
+  /* Without this, swiping down from the top of the page triggers the browser's native
+     pull-to-refresh mid-game - jarring even though the session itself now survives a
+     reload. Tells the browser an overscroll here is just overscroll, never a refresh. */
   overscroll-behavior-y: contain;
 }
 
@@ -137,12 +132,6 @@ html, body {
   font-size: 1rem;
 }
 
-.counters {
-  font-variant-numeric: tabular-nums;
-  font-size: 1.1rem;
-  opacity: 0.9;
-}
-
 #stockRow {
   display: flex;
   align-items: center;
@@ -196,19 +185,15 @@ html, body {
 .status.won { color: #f6d87a; font-weight: 700; }
 .status.stuck { color: #e8a56b; }
 
-/* Landscape has height to spare nowhere - the status bar's own vertical padding/min-height
-   (there mainly to hold its place even when empty) reads as pure wasted space above the
-   tableau there, unlike portrait/landscape-with-room where it's fine. Cut to a fifth. */
+/* Landscape has no height to spare - cut the status bar's own vertical padding to a fifth. */
 @media (orientation: landscape) {
   .status { padding-top: 0.08rem; padding-bottom: 0.08rem; min-height: 0.28em; }
 }
 
 #board {
   display: grid;
-  /* No minimum per column - a hard floor here is exactly what let the board force
-     horizontal overflow on narrow/landscape phones (10 columns x floor could exceed the
-     viewport width, and grid tracks never shrink below their stated minimum). With 0 as
-     the floor, the ten columns always divide whatever width is actually available. */
+  /* 0 as the floor, not a fixed min - grid tracks never shrink below their stated minimum,
+     so a fixed one could force the ten columns past a narrow viewport's actual width. */
   grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: clamp(2px, 1vw, 10px);
   padding: clamp(4px, 1.5vw, 16px);
@@ -245,9 +230,6 @@ html, body {
   border-radius: 10px;
   cursor: grab;
 }
-
-.card.afterFaceDown { margin-top: -118%; }
-.card.afterFaceUp { margin-top: -92%; }
 
 .card .cardArt,
 .card .cardBackArt,
@@ -357,10 +339,8 @@ html, body {
        right below it there. */
     height: clamp(67px, 19.2vw, 112px);
     font-size: clamp(2.9rem, 13vw, 4.8rem);
-    /* Undo's icon is 50% bigger than Hint's (see .icon below), so centering icon+label as
-       one block - the base flex rule above - leaves Undo's label sitting lower than Hint's.
-       Pin the label to a fixed row at the bottom instead, so both labels line up, and let
-       the icon center itself in whatever space is left above it. */
+    /* Undo's icon is 50% bigger than Hint's (see .icon below), which would otherwise push
+       its label lower than Hint's - pin both labels to a fixed bottom row instead. */
     display: grid;
     grid-template-rows: 1fr auto;
     justify-items: center;
@@ -393,8 +373,7 @@ html, body {
   margin-top: -0.18em;
 }
 
-#undoButton:disabled,
-#hintButton:disabled {
+#undoButton:disabled {
   opacity: 0.35;
   cursor: default;
   box-shadow: none;
@@ -535,8 +514,10 @@ html, body {
 }
 
 /* ---- Install instructions popup: one section per platform so anyone reading it finds
-   their own steps quickly, rather than us guessing which device they're on. ---- */
-.installInfoDialog {
+   their own steps quickly, rather than us guessing which device they're on. Compounded with
+   .confirmDialog (same specificity, declared later) rather than relying on source order, so
+   these two properties can't silently lose to .confirmDialog's again. ---- */
+.confirmDialog.installInfoDialog {
   width: min(440px, 92vw);
   text-align: left;
 }
@@ -598,8 +579,3 @@ html, body {
   color: var(--felt-deep);
   font-weight: 700;
 }
-
-/* #board, #topBar, the stock pile, completed-run slots, and the floating Undo/Hint
-   buttons all scale continuously via clamp()/vw/vh above - driven by actual viewport
-   width AND height, which a single width-only breakpoint can't do (it was blind to short
-   landscape phones specifically). Nothing further needed here. */

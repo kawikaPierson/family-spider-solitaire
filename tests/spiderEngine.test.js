@@ -22,6 +22,9 @@ function allCardsInPlay(state) {
   return state.columns.flat().concat(state.stock);
 }
 
+// Builds a hand-placed card for fixture states below, where only rank/suit/faceUp matter.
+const makeCard = (rank, faceUp, suit = 'spades') => ({ id: rank, rank, suit, faceUp });
+
 test('the same seed and rules always produce the exact same deal', () => {
   const first = createGame('family-game-1', RULES);
   const second = createGame('family-game-1', RULES);
@@ -81,7 +84,6 @@ test('isPickupStart recognizes every suffix of a movable run, even with nowhere 
   // Three same-suit descending cards with no legal destination anywhere on the board -
   // every position within the run should still count as a valid pickup (just one that
   // would snap back if dropped), not just the deepest/full-run position.
-  const makeCard = (rank, faceUp) => ({ id: rank, rank, suit: 'spades', faceUp });
   // Every other column holds a non-matching, non-empty card (an ace) so there's truly no
   // legal destination anywhere - not even "any empty column accepts anything".
   const state = {
@@ -109,7 +111,6 @@ test('applyMove rejects a move that legalMoves did not offer', () => {
 test('completing a full King-to-Ace suited run removes it and credits completedRuns', () => {
   // Hand-built one-suit mini scenario: column 0 holds a complete run except the Ace, which
   // sits movable at the top of column 1 - moving it over should trigger removal + reveal.
-  const makeCard = (rank, faceUp) => ({ id: rank, rank, suit: 'spades', faceUp });
   const almostCompleteRun = [];
   for (let rank = 13; rank >= 2; rank--) almostCompleteRun.push(makeCard(rank, true));
   const state = {

@@ -2,35 +2,29 @@
 // reliably supported across Android/iOS/Windows browsers yet, and importScripts() gives the
 // same "pull in the generated asset list" result without that risk.
 //
-// BUILD_ID below is rewritten in place by scripts/generate-sw-manifest.mjs on every run and
-// otherwise unused - its only job is making sure THIS file's own bytes change whenever
-// precached content changes. The browser's update check does a byte-for-byte comparison of
-// this exact file and nothing else; a change buried only in the imported
-// sw-precache-manifest.js is invisible to that check, so without this, a new version could
-// sit forever undetected no matter how much the precached content changed underneath it.
-const BUILD_ID = 'a368eb3b71cd2c36';
+// BUILD_ID is rewritten in place by scripts/generate-sw-manifest.mjs on every run and
+// otherwise unused - its only job is making this file's own bytes change whenever precached
+// content changes, since the browser's update check only ever byte-compares THIS file,
+// never anything pulled in via importScripts() (like sw-precache-manifest.js).
+const BUILD_ID = '8aaa44096884ec98';
 importScripts('./sw-precache-manifest.js');
 
 const CACHE_NAME = `spider-precache-${self.PRECACHE_VERSION}`;
 const RUNTIME_CACHE_NAME = `spider-runtime-${self.PRECACHE_VERSION}`;
 
-// Everything this service worker ever creates is a Cache Storage entry, entirely separate
-// from localStorage/IndexedDB - player settings, saved games and stats live there, and
-// nothing below ever touches it. Updating or even fully clearing every cache this file
-// knows about can never lose player data.
+// Everything here lives in Cache Storage, entirely separate from localStorage/IndexedDB -
+// player settings and saved games are untouched by anything below.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      // cache: 'reload' bypasses the browser's own HTTP cache for each request, so a new
-      // version's precache is always built from genuinely fresh bytes - without this, a
-      // file the browser happened to have cached from an earlier visit could get copied
-      // straight into the new version instead of actually being re-fetched.
+      // cache: 'reload' bypasses the browser's HTTP cache per request, so the precache is
+      // always built from genuinely fresh bytes rather than whatever was already cached
+      // from an earlier visit.
       cache.addAll(self.PRECACHE_URLS.map((url) => new Request(url, { cache: 'reload' })))
     )
   );
-  // Deliberately NOT calling skipWaiting() here - an already-open tab keeps running on its
-  // current cache until the player chooses to update (see main.js's updatefound handling),
-  // rather than having its assets swapped out from underneath it mid-session.
+  // Deliberately NOT calling skipWaiting() - an already-open tab keeps its current version
+  // until the player chooses to update (see main.js), not interrupted mid-session.
 });
 
 self.addEventListener('activate', (event) => {
@@ -59,11 +53,9 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// Cache-first for everything precached (instant and fully offline), falling through to the
-// network - and caching what it fetches, so assets added after this version was built (or
-// simply missed) are available offline too from then on - and finally, for a navigation
-// that can't reach the network at all, back to the precached app shell itself so the game
-// always has somewhere to land rather than showing the browser's own offline error page.
+// Cache-first, then network (caching what it fetches for next time), then - for a
+// navigation that can't reach the network at all - the precached app shell itself, so the
+// game always has somewhere to land instead of the browser's own offline error page.
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -72,10 +64,8 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     (async () => {
-      // Scoped to THIS version's own caches specifically, rather than caches.match(request)
-      // searching all of Cache Storage - that would also match a previous version's entries
-      // if activate's cleanup hasn't finished yet, serving genuinely stale content instead
-      // of what this exact worker actually precached.
+      // Scoped to this version's own caches - caches.match(request) would also match a
+      // prior version's entries before activate's cleanup finishes, serving stale content.
       const precache = await caches.open(CACHE_NAME);
       const runtimeCache = await caches.open(RUNTIME_CACHE_NAME);
       const cached = (await precache.match(request)) || (await runtimeCache.match(request));
