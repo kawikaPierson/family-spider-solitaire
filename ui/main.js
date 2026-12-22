@@ -2,7 +2,7 @@
 // or a touch/click tap - both funnel through the same Pointer Events path) into engine
 // moves. All game-session bookkeeping that ISN'T part of the rules themselves - undo
 // history, drag state, hotkeys - lives here, not in the engine.
-import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart, GAME_STATE_VERSION } from '../engine/spiderEngine.js';
+import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart, GAME_STATE_VERSION, CARDS_PER_SUIT } from '../engine/spiderEngine.js';
 import { FACE_DECKS, cardArtPath } from '../assets/cardArt/faceDeckRegistry.js';
 import { CARD_BACKS, backArtPath } from '../assets/cardArt/backRegistry.js';
 import { buildCardBackSvg } from '../assets/cardArt/cardBack.js';
@@ -350,10 +350,73 @@ function commitMove(move, { animate = true } = {}) {
   playSound('cardFlip');
   const movingCardIds = animate ? gameState.columns[move.from].slice(move.cardIndex).map((c) => c.id) : [];
   animateCardTravel(movingCardIds, () => {
+    // stabilizeColumn (inside applyMove) strips a just-completed run's cards out of state
+    // entirely - this is the last point they're still around to find a DOM position for, so
+    // the completed-run flight below snapshots them from this exact same destination array
+    // applyMove is about to hand to stabilizeColumn, before calling it.
+    const prospectiveDestination = gameState.columns[move.to].concat(gameState.columns[move.from].slice(move.cardIndex));
+
     history.push(gameState);
     gameState = applyMove(gameState, move);
+    const justCompleted = gameState.completedRuns.length > completedRunsBefore;
+    const shouldAnimateCompletion = justCompleted && !prefersReducedMotion();
+    const completedRunEntries = shouldAnimateCompletion ? captureCompletedRunEntries(prospectiveDestination) : [];
+
     render();
-    if (gameState.completedRuns.length > completedRunsBefore) playSound('run');
+
+    if (justCompleted) {
+      playSound('run');
+      if (shouldAnimateCompletion) animateCompletedRunToSlot(completedRunEntries, completedRunsBefore);
+    }
+  });
+}
+
+// Clones (and captures the current on-screen rect of) each of a just-completed run's 13
+// cards, while their elements still exist in the board - called after applyMove but before
+// render(), the one window where that's true.
+function captureCompletedRunEntries(prospectiveColumn) {
+  const completedCards = prospectiveColumn.slice(prospectiveColumn.length - CARDS_PER_SUIT);
+  return completedCards
+    .map((card) => {
+      const el = boardEl.querySelector(`.card[data-card-id="${card.id}"]`);
+      return el ? { clone: el.cloneNode(true), rect: el.getBoundingClientRect() } : null;
+    })
+    .filter(Boolean);
+}
+
+const COMPLETED_RUN_TRAVEL_MS = 260;
+const COMPLETED_RUN_STAGGER_MS = 18; // each card in the run leaves a beat after the last, reading as a little cascade rather than one teleporting block
+
+// Flies each captured card of a just-completed run from wherever it sat in the tableau up to
+// its new completed-run slot, shrinking and fading rather than landing - the slot already
+// shows the real result (one ace) by the time this runs, so these are purely a flourish.
+function animateCompletedRunToSlot(entries, slotIndex) {
+  const slotEl = completedRowEl.children[slotIndex];
+  if (!slotEl || entries.length === 0) return;
+  const toRect = slotEl.getBoundingClientRect();
+  entries.forEach(({ clone, rect }, i) => {
+    Object.assign(clone.style, {
+      position: 'fixed',
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      margin: '0',
+      transform: 'none',
+      transition: 'none',
+      zIndex: '46',
+      pointerEvents: 'none',
+    });
+    document.body.appendChild(clone);
+    const dx = toRect.left - rect.left;
+    const dy = toRect.top - rect.top;
+    const delay = i * COMPLETED_RUN_STAGGER_MS;
+    setTimeout(() => {
+      clone.style.transition = `transform ${COMPLETED_RUN_TRAVEL_MS}ms ease-in, opacity ${COMPLETED_RUN_TRAVEL_MS}ms ease-in`;
+      clone.style.transform = `translate(${dx}px, ${dy}px) scale(0.3)`;
+      clone.style.opacity = '0';
+    }, delay);
+    setTimeout(() => clone.remove(), delay + COMPLETED_RUN_TRAVEL_MS + 40);
   });
 }
 

@@ -7,7 +7,7 @@ import { seededShuffle } from './rng.js';
 
 export const GAME_STATE_VERSION = 1;
 const COLUMN_COUNT = 10;
-const CARDS_PER_SUIT = 13;
+export const CARDS_PER_SUIT = 13;
 const SUITS_BY_COUNT = {
   1: ['spades'],
   2: ['spades', 'hearts'],
