@@ -14,7 +14,7 @@ const DRAG_THRESHOLD_PX = 6;
 let gameState = null;
 let history = [];
 let pendingPointer = null; // tracks one pointerdown-to-pointerup gesture, tap or drag
-// A "keep playing" answer to the stuck-game prompt (see maybeOfferRestart) holds for the
+// A "keep playing" answer to the stuck-game prompt (see maybeOfferNewDeal) holds for the
 // rest of this game - reset whenever a fresh deal starts, in startNewGame/restartGame.
 let suppressStuckPrompt = false;
 let stuckPromptOpen = false; // guards against a second prompt opening while one's already up
@@ -86,6 +86,11 @@ const installInfoCloseButton = document.getElementById('installInfoCloseButton')
 // ---- A centered, in-page confirm dialog standing in for window.confirm(), which shows as
 // a separate browser-chrome popup rather than anything styled like the rest of the app. ----
 
+// Resolves to 'confirm' (OK), 'cancel' (the Cancel button - an explicit "no"), or 'dismiss'
+// (the backdrop - the user just tapped away rather than actually answering). Most callers
+// only care about confirm-vs-not and can treat cancel/dismiss the same; maybeOfferNewDeal is
+// the one place the distinction matters, since only an explicit "no" should stop it from
+// asking again later.
 function showConfirm(message) {
   return new Promise((resolve) => {
     confirmMessageEl.textContent = message;
@@ -97,15 +102,16 @@ function showConfirm(message) {
       confirmBackdropEl.hidden = true;
       confirmOkButton.removeEventListener('click', onOk);
       confirmCancelButton.removeEventListener('click', onCancel);
-      confirmBackdropEl.removeEventListener('click', onCancel);
+      confirmBackdropEl.removeEventListener('click', onDismiss);
       resolve(result);
     }
-    function onOk() { settle(true); }
-    function onCancel() { settle(false); }
+    function onOk() { settle('confirm'); }
+    function onCancel() { settle('cancel'); }
+    function onDismiss() { settle('dismiss'); }
 
     confirmOkButton.addEventListener('click', onOk);
     confirmCancelButton.addEventListener('click', onCancel);
-    confirmBackdropEl.addEventListener('click', onCancel);
+    confirmBackdropEl.addEventListener('click', onDismiss);
   });
 }
 
@@ -206,11 +212,13 @@ function onAllowEmptyDealChange() {
   render();
 }
 
-async function startNewGame() {
+// `skipConfirm` lets maybeOfferNewDeal start a fresh deal without asking "are you sure" twice -
+// it's already the answer to a more specific question ("new deal, since you're stuck?").
+async function startNewGame({ skipConfirm = false } = {}) {
   const hasUnfinishedProgress = gameState && !isWon(gameState) && history.length > 0;
-  if (hasUnfinishedProgress) {
-    const proceed = await showConfirm('Start a new game?\nThe current one will be closed.');
-    if (!proceed) return;
+  if (hasUnfinishedProgress && !skipConfirm) {
+    const answer = await showConfirm('Start a new game?\nThe current one will be closed.');
+    if (answer !== 'confirm') return;
   }
   gameState = createGame(randomSeed(), currentRuleSelections());
   history = [];
@@ -218,14 +226,10 @@ async function startNewGame() {
   animateInitialDeal();
 }
 
-// `skipConfirm` lets maybeOfferRestart trigger a restart without asking "are you sure" twice -
-// it's already the answer to a more specific question ("restart, since you're stuck?").
-async function restartGame({ skipConfirm = false } = {}) {
+async function restartGame() {
   if (!gameState) return;
-  if (!skipConfirm) {
-    const proceed = await showConfirm('Restart this deal from the very beginning?');
-    if (!proceed) return;
-  }
+  const answer = await showConfirm('Restart this deal from the very beginning?');
+  if (answer !== 'confirm') return;
   gameState = createGame(gameState.seed, gameState.rules);
   history = [];
   suppressStuckPrompt = false;
@@ -233,16 +237,20 @@ async function restartGame({ skipConfirm = false } = {}) {
 }
 
 // Surfaces the stuck state as an actual question rather than leaving it to the easy-to-miss
-// status-bar text alone. Only ever asks once per game - "keep playing" holds until the next
-// new game or restart (see suppressStuckPrompt).
-async function maybeOfferRestart() {
+// status-bar text alone. Offers a fresh (differently-shuffled) deal rather than a replay of
+// this exact one - Restart is still there in the toolbar for anyone who'd rather retry this
+// same deal. Only ever asks once per game - an explicit "keep playing" (the Cancel button)
+// holds until the next new game or restart (see suppressStuckPrompt). Just tapping away from
+// the dialog (the backdrop) isn't that same explicit answer, though - it doesn't suppress
+// anything, so the prompt comes back the next time something changes.
+async function maybeOfferNewDeal() {
   if (suppressStuckPrompt || stuckPromptOpen) return;
   stuckPromptOpen = true;
-  const restart = await showConfirm('No more moves or deals available.\nRestart this deal?');
+  const answer = await showConfirm('No more moves or deals available.\nStart a new deal?');
   stuckPromptOpen = false;
-  if (restart) {
-    restartGame({ skipConfirm: true });
-  } else {
+  if (answer === 'confirm') {
+    startNewGame({ skipConfirm: true });
+  } else if (answer === 'cancel') {
     suppressStuckPrompt = true;
   }
 }
@@ -615,7 +623,7 @@ function render() {
   const isStuck = renderStatus();
   undoButton.disabled = history.length === 0;
   persistGameSession();
-  if (isStuck) maybeOfferRestart();
+  if (isStuck) maybeOfferNewDeal();
 }
 
 function renderBoard() {
