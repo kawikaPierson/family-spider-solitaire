@@ -60,6 +60,13 @@ const confirmMessageEl = document.getElementById('confirmMessage');
 const confirmOkButton = document.getElementById('confirmOkButton');
 const confirmCancelButton = document.getElementById('confirmCancelButton');
 const saveDefaultsButton = document.getElementById('saveDefaultsButton');
+const offlineStatusText = document.getElementById('offlineStatusText');
+const updateAvailableRow = document.getElementById('updateAvailableRow');
+const updateNowButton = document.getElementById('updateNowButton');
+const installButton = document.getElementById('installButton');
+const installInfoDialogEl = document.getElementById('installInfoDialog');
+const installInfoBackdropEl = document.getElementById('installInfoBackdrop');
+const installInfoCloseButton = document.getElementById('installInfoCloseButton');
 
 // ---- A centered, in-page confirm dialog standing in for window.confirm(), which shows as
 // a separate browser-chrome popup rather than anything styled like the rest of the app. ----
@@ -1008,6 +1015,7 @@ function onBoardPointerCancel() {
 function openSettings() {
   settingsPanelEl.hidden = false;
   settingsBackdropEl.hidden = false;
+  refreshOfflineStatus(); // cheap to recheck, and this is the one place a player actually looks for it
 }
 
 // Which hotkey action (if any) is currently waiting for its next keypress to rebind to,
@@ -1139,6 +1147,124 @@ function onReducedMotionChange() {
   appearance = { ...appearance, reducedMotion: reducedMotionCheckbox.checked };
 }
 
+// ---- Install & offline (PWA) ----
+// Everything here is best-effort scaffolding around the real game, never a dependency of
+// it: a browser with no service-worker support, or one that blocks registration, just plays
+// normally online, same as before any of this existed.
+
+function openInstallInfo() {
+  installInfoDialogEl.hidden = false;
+  installInfoBackdropEl.hidden = false;
+}
+
+function closeInstallInfo() {
+  installInfoDialogEl.hidden = true;
+  installInfoBackdropEl.hidden = true;
+}
+
+// Chromium browsers (desktop Chrome/Edge, Android Chrome) fire this when the page qualifies
+// for installation and hold off their own native prompt until it's replayed - capturing it
+// lets our own "Install App" button trigger that same native prompt on demand instead of
+// waiting for the browser to show its own UI unprompted.
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+});
+
+async function onInstallButtonClick() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    return;
+  }
+  // No native prompt available - either this browser doesn't offer one at all (iOS Safari,
+  // Firefox), it already fired and was used, or the app is already installed. Either way,
+  // walking the player through their own platform's manual steps is the only option left.
+  openInstallInfo();
+}
+
+// True only once the exact set of files this version precached is actually sitting in
+// Cache Storage - not merely "a service worker is active", since install (the step that
+// populates the cache) and activate are separate lifecycle events.
+async function checkOfflineReady() {
+  if (!('caches' in window) || !window.PRECACHE_VERSION || !window.PRECACHE_URLS) return false;
+  try {
+    const cache = await caches.open(`spider-precache-${window.PRECACHE_VERSION}`);
+    const keys = await cache.keys();
+    return keys.length >= window.PRECACHE_URLS.length;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshOfflineStatus() {
+  if (!('serviceWorker' in navigator)) {
+    offlineStatusText.textContent = 'Offline play isn’t supported in this browser.';
+    return;
+  }
+  const ready = await checkOfflineReady();
+  offlineStatusText.textContent = ready
+    ? 'Offline-ready — everything needed to play is already on this device.'
+    : 'Preparing for offline play… (stay online a moment longer)';
+}
+
+// A new service worker is installed and WAITING, not yet active - see sw.js's own comment
+// on why it never calls skipWaiting() itself. Telling the player and letting them choose
+// when to reload keeps an update from ever interrupting a game in progress.
+let waitingWorker = null;
+
+function showUpdateAvailable(worker) {
+  waitingWorker = worker;
+  updateAvailableRow.hidden = false;
+}
+
+function onUpdateNowClick() {
+  if (!waitingWorker) return;
+  waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+
+  let reloadedForUpdate = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadedForUpdate) return;
+    reloadedForUpdate = true;
+    window.location.reload();
+  });
+
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('./sw.js');
+      if (registration.waiting && registration.active) {
+        // A waiting worker already existed before this page even registered - e.g. a
+        // second tab opened after an update downloaded in the first one.
+        showUpdateAvailable(registration.waiting);
+      }
+      registration.addEventListener('updatefound', () => {
+        const installing = registration.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            showUpdateAvailable(installing);
+          }
+        });
+      });
+    } catch {
+      // Registration failed (unsupported context, blocked, etc.) - offline play and
+      // installability just aren't available this session; gameplay itself never depends
+      // on it.
+    } finally {
+      refreshOfflineStatus();
+    }
+  });
+}
+
 // ---- Wiring up the page ----
 
 boardEl.addEventListener('pointerdown', onBoardPointerDown);
@@ -1162,6 +1288,10 @@ allowEmptyDealCheckbox.addEventListener('change', onAllowEmptyDealChange);
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
 saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
+installButton.addEventListener('click', onInstallButtonClick);
+installInfoCloseButton.addEventListener('click', closeInstallInfo);
+installInfoBackdropEl.addEventListener('click', closeInstallInfo);
+updateNowButton.addEventListener('click', onUpdateNowClick);
 
 // Column width and available height both depend on the viewport - recompute the overlap
 // (not a full re-render) when it changes, e.g. rotating a phone or resizing a window.
@@ -1184,3 +1314,4 @@ if (savedDefaults) applySavedDefaults(savedDefaults);
 populateAppearanceSelects();
 applyRootAttributes();
 startNewGame();
+registerServiceWorker();

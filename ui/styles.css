@@ -480,7 +480,9 @@ html, body {
   cursor: pointer;
 }
 
-#saveDefaultsButton {
+#saveDefaultsButton,
+#installButton,
+#updateNowButton {
   border: 1px solid var(--brass);
   background: var(--brass);
   color: var(--felt-deep);
@@ -489,6 +491,39 @@ html, body {
   padding: 0.4rem 1.1rem;
   font: inherit;
   cursor: pointer;
+}
+
+#offlineStatusText {
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
+/* ---- Install instructions popup: one section per platform so anyone reading it finds
+   their own steps quickly, rather than us guessing which device they're on. ---- */
+.installInfoDialog {
+  width: min(440px, 92vw);
+  text-align: left;
+}
+
+.installInfoBody section {
+  margin-bottom: 0.9rem;
+}
+
+.installInfoBody h3 {
+  font-size: 0.95rem;
+  color: var(--brass);
+  margin: 0 0 0.25rem;
+}
+
+.installInfoBody p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.installInfoBody .hint {
+  font-size: 0.8rem;
+  opacity: 0.7;
+  margin-top: 0.75rem;
 }
 
 /* ---- Confirm dialog: replaces window.confirm() with something centered and styled like

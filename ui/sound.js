@@ -1,5 +1,7 @@
 // Thin sound-effect player.
-const SOUND_PATHS = {
+// Exported so scripts/generate-sw-manifest.mjs can precache exactly these files without
+// duplicating the list by hand.
+export const SOUND_PATHS = {
   cardDrop: 'assets/audio/card_drop.mp3',
   cardFlip: 'assets/audio/card_flip.mp3',
   redeal: 'assets/audio/redeal.mp3',

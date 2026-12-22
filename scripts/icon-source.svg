@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="42%" r="75%">
+      <stop offset="0%" stop-color="#1a4a32"/>
+      <stop offset="100%" stop-color="#0e2a1c"/>
+    </radialGradient>
+  </defs>
+  <!-- Full-bleed background, no self-rounding or transparency: the OS applies its own
+       mask shape (circle/squircle/rounded-square) for "any" and "maskable" icons alike,
+       and iOS applies its own corner radius for the apple-touch-icon. -->
+  <rect width="512" height="512" fill="url(#felt)"/>
+
+  <!-- Spider glyph, kept within a centered r=200 safe zone (well inside the standard
+       maskable 80% safe area) so nothing important is lost to any mask shape. -->
+  <g stroke="#c9a35a" stroke-width="17" stroke-linecap="round" fill="none">
+    <!-- Legs: 4 per side, each a gentle curve from near the body outward. -->
+    <path d="M 225 230 C 170 215, 110 205, 70 195"/>
+    <path d="M 228 250 C 165 245, 100 248, 60 252"/>
+    <path d="M 228 272 C 165 282, 102 295, 64 308"/>
+    <path d="M 232 292 C 180 320, 130 345, 95 368"/>
+
+    <path d="M 287 230 C 342 215, 402 205, 442 195"/>
+    <path d="M 284 250 C 347 245, 412 248, 452 252"/>
+    <path d="M 284 272 C 347 282, 410 295, 448 308"/>
+    <path d="M 280 292 C 332 320, 382 345, 417 368"/>
+  </g>
+  <g fill="#c9a35a">
+    <ellipse cx="256" cy="288" rx="62" ry="78"/>
+    <circle cx="256" cy="204" r="40"/>
+  </g>
+</svg>

@@ -5,6 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Family Spider Solitaire</title>
   <link rel="stylesheet" href="ui/styles.css">
+
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#15402c">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="icons/favicon-16.png" sizes="16x16" type="image/png">
+  <!-- iOS ignores the manifest for home-screen install entirely - these three tags are
+       still the only way to get a standalone (no browser chrome) launch, a proper icon,
+       and a sensible status-bar style there. -->
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Spider">
 </head>
 <body>
   <div id="topBar">
@@ -100,9 +112,44 @@
       <button id="saveDefaultsButton">Save as Default</button>
     </section>
 
+    <section>
+      <h3>Install &amp; Offline</h3>
+      <div class="settingsRow">
+        <span id="offlineStatusText">Checking offline readiness…</span>
+      </div>
+      <div class="settingsRow" id="updateAvailableRow" hidden>
+        <span>An update has downloaded.</span>
+        <button id="updateNowButton">Update Now</button>
+      </div>
+      <button id="installButton">Install App</button>
+    </section>
+
     <button id="closeSettingsButton">Close</button>
   </div>
   <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>
+
+  <div id="installInfoDialog" class="settingsPanel confirmDialog installInfoDialog" hidden role="dialog" aria-modal="true">
+    <h2>Install Family Spider Solitaire</h2>
+    <div id="installInfoBody" class="installInfoBody">
+      <section>
+        <h3>Android (Chrome)</h3>
+        <p>Tap the <strong>⋮</strong> menu, then <strong>Add to Home screen</strong> (or <strong>Install app</strong>, if offered).</p>
+      </section>
+      <section>
+        <h3>iPhone / iPad (Safari)</h3>
+        <p>Tap the <strong>Share</strong> icon, then <strong>Add to Home Screen</strong>.</p>
+      </section>
+      <section>
+        <h3>Windows / Desktop (Chrome or Edge)</h3>
+        <p>Click the install icon in the address bar, or open the <strong>⋮</strong> menu and choose <strong>Install Family Spider Solitaire</strong>.</p>
+      </section>
+      <p class="hint">Once installed, it opens in its own window and keeps working without an internet connection.</p>
+    </div>
+    <div class="confirmActions">
+      <button id="installInfoCloseButton" class="confirmOk">Got it</button>
+    </div>
+  </div>
+  <div id="installInfoBackdrop" class="settingsBackdrop" hidden></div>
 
   <div id="confirmDialog" class="settingsPanel confirmDialog" hidden role="alertdialog" aria-modal="true">
     <p id="confirmMessage"></p>
@@ -113,6 +160,10 @@
   </div>
   <div id="confirmBackdrop" class="settingsBackdrop" hidden></div>
 
+  <!-- Plain (non-module) script, same file the service worker loads via importScripts() -
+       gives the page the same PRECACHE_URLS/PRECACHE_VERSION so it can check real offline
+       readiness (see refreshOfflineStatus in main.js) without guessing or duplicating it. -->
+  <script src="sw-precache-manifest.js"></script>
   <script type="module" src="ui/main.js"></script>
 </body>
 </html>
