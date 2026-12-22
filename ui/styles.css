@@ -50,6 +50,11 @@ html, body {
      pull-to-refresh mid-game - jarring even though the session itself now survives a
      reload. Tells the browser an overscroll here is just overscroll, never a refresh. */
   overscroll-behavior-y: contain;
+  /* Backs up the viewport meta's maximum-scale/user-scalable (index.html) at the CSS layer -
+     iOS Safari has a history of not always honoring those on their own. Allows ordinary
+     single-finger panning but excludes pinch-zoom (not in this list) and double-tap-zoom
+     (also excluded, unlike touch-action: manipulation, which would still allow pinch-zoom). */
+  touch-action: pan-x pan-y;
 }
 
 #board, #stockRow {

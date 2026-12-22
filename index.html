@@ -2,7 +2,12 @@
 <html lang="en" data-theme="light" data-background="green-felt">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- maximum-scale=1 + user-scalable=no: this is an app-like single-screen game, not
+       zoomable document content - without this, a stray pinch gesture zooms the whole page,
+       and un-zooming only works by double-tapping some patch of plain background, since
+       #board/#stockRow's own touch-action:none (see styles.css) suppresses Safari's native
+       double-tap-to-reset-zoom specifically over the cards. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Family Spider Solitaire</title>
   <link rel="stylesheet" href="ui/styles.css">
 
