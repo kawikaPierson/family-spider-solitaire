@@ -88,6 +88,13 @@ html, body {
   white-space: nowrap;
 }
 
+/* Portrait specifically runs noticeably tighter on width than height, so New Game/Restart/
+   Settings read as having too much air around the text there even though the same pills
+   look right in landscape - cut just the horizontal padding for portrait. */
+@media (orientation: portrait) {
+  #topBar button { padding-left: 0.4rem; padding-right: 0.4rem; }
+}
+
 #topBar button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -118,11 +125,26 @@ html, body {
    proportions read as too tall/skinny at this spot in the top bar. The art inside still
    keeps its own real aspect ratio via object-fit: contain, just letterboxed a bit.
    Sized from whichever of width or height is tighter, so it shrinks correctly in both a
-   narrow portrait phone and a short landscape one. */
+   narrow portrait phone and a short landscape one. Deliberately sized as a real tappable
+   button, not just an icon - it's the thing players reach for most besides Undo/Hint. */
 #stock {
   position: relative;
-  width: clamp(56px, min(9vw, 14vh), 112px);
+  width: clamp(72px, min(13vw, 20vh), 140px);
   aspect-ratio: 112 / 78;
+}
+
+/* In portrait, dock the stock pile at the bottom of the screen alongside Undo/Hint -
+   dealing is frequent, and reaching to the top of a tall phone every time is a real cost.
+   Pulling #stockRow out of the top bar's flow (position: fixed) leaves an empty center
+   group up there, which just collapses to nothing - harmless. */
+@media (orientation: portrait) {
+  #stockRow {
+    position: fixed;
+    left: 50%;
+    bottom: clamp(0.5rem, 2vh, 1.25rem);
+    transform: translateX(-50%);
+    z-index: 40;
+  }
 }
 
 /* Each remaining-deal layer stacks directly on top of the others (position: absolute takes
@@ -160,6 +182,17 @@ html, body {
   gap: clamp(2px, 1vw, 10px);
   padding: clamp(4px, 1.5vw, 16px);
   align-items: start;
+}
+
+/* Portrait default: 5 columns per row, so the ten .column elements wrap into two rows via
+   normal grid auto-placement - same DOM, same column indices/click handlers, just a
+   different visual arrangement. Each card gets roughly double the width (and therefore
+   height) of the cramped single-row layout. A settings checkbox can opt back to one row. */
+@media (orientation: portrait) {
+  :root[data-portrait-layout="split"] #board {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    row-gap: clamp(6px, 2.5vh, 20px);
+  }
 }
 
 .column {
@@ -276,6 +309,21 @@ html, body {
 #undoButton { right: clamp(0.5rem, 2vw, 1.25rem); }
 #hintButton { left: clamp(0.5rem, 2vw, 1.25rem); }
 
+/* Portrait has height to spare even though width is tight - size Undo/Hint from width
+   alone there (dropping the vh term) and with a higher floor, so they read as properly
+   large primary controls rather than shrinking to match the cramped top bar. */
+@media (orientation: portrait) {
+  #undoButton, #hintButton {
+    width: clamp(72px, 20vw, 120px);
+    height: clamp(72px, 20vw, 120px);
+    font-size: clamp(1.6rem, 5vw, 2.8rem);
+  }
+}
+
+/* Left-handed: swap Undo and Hint to the opposite sides. */
+:root[data-handedness="left"] #undoButton { right: auto; left: clamp(0.5rem, 2vw, 1.25rem); }
+:root[data-handedness="left"] #hintButton { left: auto; right: clamp(0.5rem, 2vw, 1.25rem); }
+
 #undoButton span,
 #hintButton span {
   font-size: 0.32em; /* relative to the button's own (now responsive) font-size, not the root */
@@ -295,6 +343,21 @@ html, body {
   outline: 3px solid var(--brass);
   outline-offset: 2px;
 }
+
+/* Tapping a card with no legal move: a small shake under normal motion, or just a quick
+   highlight when motion is reduced (OS-level or the in-app "Reduce motion" setting) -
+   "that did nothing" should always be visible, never silent. JS picks which class to add
+   based on the combined preference, so neither rule needs its own media query. */
+@keyframes noMoveShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+
+.card.noMoveShake { animation: noMoveShake 300ms ease-in-out; }
+.card.noMoveFlash { outline: 3px solid var(--brass); outline-offset: 2px; }
 
 /* ---- Settings panel ---- */
 .settingsBackdrop {

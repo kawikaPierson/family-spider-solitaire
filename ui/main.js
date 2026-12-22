@@ -18,7 +18,22 @@ let hotkeys = { undo: 'u', hint: 'h' };
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
 // current game immediately rather than waiting for the next new game. Any back can be
 // paired with any face deck or theme; nothing here restricts those combinations.
-let appearance = { theme: 'light', background: 'green-felt', faceDeck: 'publicDomain', back: 'spider-silk' };
+let appearance = {
+  theme: 'light',
+  background: 'green-felt',
+  faceDeck: 'aiSimplified',
+  back: 'spider-silk',
+  handedness: 'right',
+  portraitSingleRow: false, // default: split the portrait tableau into two rows of five
+  reducedMotion: false, // an explicit in-app "no motion" choice, independent of the OS setting
+};
+
+// True if EITHER the OS-level prefers-reduced-motion is set, OR the player has explicitly
+// turned motion off in Settings - not everyone who wants this knows how (or is able) to
+// change it at the OS level, so the in-app toggle is a first-class option, not a workaround.
+function prefersReducedMotion() {
+  return appearance.reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 let columnLayoutMetrics = []; // per-column {cardHeight, faceUpStep, faceDownStep}, refreshed each render; hints reuse it to land precisely
 let hintAnimating = false; // true while a Hint sequence is playing through its moves
 
@@ -35,6 +50,9 @@ const themeSelect = document.getElementById('themeSelect');
 const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const backSelect = document.getElementById('backSelect');
+const handednessSelect = document.getElementById('handednessSelect');
+const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
+const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
 const confirmDialogEl = document.getElementById('confirmDialog');
 const confirmBackdropEl = document.getElementById('confirmBackdrop');
 const confirmMessageEl = document.getElementById('confirmMessage');
@@ -133,7 +151,7 @@ async function startNewGame() {
   }
   gameState = createGame(randomSeed(), currentRuleSelections());
   history = [];
-  render();
+  animateInitialDeal();
 }
 
 async function restartGame() {
@@ -142,7 +160,7 @@ async function restartGame() {
   if (!proceed) return;
   gameState = createGame(gameState.seed, gameState.rules);
   history = [];
-  render();
+  animateInitialDeal();
 }
 
 function undo() {
@@ -158,20 +176,33 @@ function undo() {
 // the drag itself already showed the card traveling under the pointer, so replaying a FLIP
 // from the card's original pre-drag position would just repeat that motion a second time.
 function commitMove(move, { animate = true } = {}) {
+  const completedRunsBefore = gameState.completedRuns.length;
+
   if (move.type === 'deal') {
+    // A deal has no "old board position" to FLIP from - the cards are coming from the
+    // stock, off the tableau entirely - so it gets its own path rather than reusing
+    // animateCardTravel: apply the state change immediately (it's already correct and
+    // interactive), then fly each newly-dealt card in from the stock afterward.
     animateStockDeparture();
     playDealSound();
-  } else {
-    playSound('cardFlip');
-  }
-  const movingCardIds = animate && move.type !== 'deal' ? gameState.columns[move.from].slice(move.cardIndex).map((c) => c.id) : [];
-  const completedRunsBefore = gameState.completedRuns.length;
-  animateCardTravel(movingCardIds, () => {
+    const dealtCardIds = gameState.stock.slice(0, gameState.columns.length).map((c) => c.id);
+    const stockRect = stockEl.getBoundingClientRect();
     history.push(gameState);
-    gameState = move.type === 'deal' ? dealStock(gameState) : applyMove(gameState, move);
+    gameState = dealStock(gameState);
     render();
+    animateDealArrival(dealtCardIds, stockRect);
     // A run completing is its own moment, regardless of what move triggered it (a card
     // placement or a stock deal both can) - its own sound, right as it lands up top.
+    if (gameState.completedRuns.length > completedRunsBefore) playSound('run');
+    return;
+  }
+
+  playSound('cardFlip');
+  const movingCardIds = animate ? gameState.columns[move.from].slice(move.cardIndex).map((c) => c.id) : [];
+  animateCardTravel(movingCardIds, () => {
+    history.push(gameState);
+    gameState = applyMove(gameState, move);
+    render();
     if (gameState.completedRuns.length > completedRunsBefore) playSound('run');
   });
 }
@@ -185,13 +216,79 @@ function playDealSound() {
   setTimeout(() => playSound('cardDrop'), 420);
 }
 
+const DEAL_CARD_STAGGER_MS = 45; // gap between each successively-dealt card starting its flight in
+
+// Makes `el` appear to travel from `fromRect` to wherever it's already been laid out on
+// screen, via the same FLIP technique as a committed move's travel (capture-invert-play) -
+// just with a synthetic "from" (the stock pile) instead of the card's own previous position
+// on the board, since a just-dealt card never had one.
+function flipCardFromRect(el, fromRect) {
+  const toRect = el.getBoundingClientRect();
+  const dx = fromRect.left - toRect.left;
+  const dy = fromRect.top - toRect.top;
+  el.style.visibility = '';
+  el.style.zIndex = '30';
+  el.style.transition = 'none';
+  el.style.transform = `translate(${dx}px, ${dy}px)`;
+  el.getBoundingClientRect(); // force a reflow so the "from" position actually paints...
+  requestAnimationFrame(() => {
+    // ...before this "to" change is what actually gets transitioned.
+    el.style.transition = 'transform 220ms ease-out';
+    el.style.transform = 'translate(0px, 0px)';
+  });
+  el.addEventListener('transitionend', () => {
+    el.style.transition = '';
+    el.style.transform = '';
+    el.style.zIndex = '';
+  }, { once: true });
+}
+
+// Flies each just-dealt card in from the stock's position to wherever it actually landed,
+// staggered one after another rather than all ten just appearing at once. The real state is
+// already applied and interactive by the time this runs - this is purely a visual replay.
+function animateDealArrival(dealtCardIds, originRect) {
+  if (prefersReducedMotion()) return;
+  dealtCardIds.forEach((id, i) => {
+    const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
+    if (!el) return; // e.g. it completed a run and was removed again immediately - nothing to animate
+    el.style.visibility = 'hidden';
+    setTimeout(() => flipCardFromRect(el, originRect), i * DEAL_CARD_STAGGER_MS);
+  });
+}
+
+// Reconstructs the order the engine dealt the initial tableau in - row by row, column 0
+// through 9 - purely so the UI can replay that order visually; the engine has already
+// decided the real, final layout, this just walks it back out.
+function initialDealOrder(columns) {
+  const maxLength = Math.max(...columns.map((column) => column.length));
+  const order = [];
+  for (let row = 0; row < maxLength; row++) {
+    for (let col = 0; col < columns.length; col++) {
+      if (columns[col][row]) order.push(columns[col][row]);
+    }
+  }
+  return order;
+}
+
+// Replays the initial deal (New Game / Restart) the way a person actually deals it: one
+// card at a time to every column in turn, each flying in from the stock - rather than the
+// whole board just appearing at once. The state is already final and fully interactive the
+// instant this returns; only the visual arrival is staggered after that.
+function animateInitialDeal() {
+  render();
+  if (prefersReducedMotion()) return;
+  const stockRect = stockEl.getBoundingClientRect();
+  const dealtCardIds = initialDealOrder(gameState.columns).map((card) => card.id);
+  animateDealArrival(dealtCardIds, stockRect);
+}
+
 
 // Runs `applyStateChange` (which re-renders the board) and, for every card id in
 // `movingCardIds`, animates that card's element from where it was on screen before the
 // change to where it ended up after - a few genuinely interpolated frames of travel rather
 // than an instant jump. Skips the animation entirely under prefers-reduced-motion.
 function animateCardTravel(movingCardIds, applyStateChange) {
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduceMotion = prefersReducedMotion();
   const oldRects = new Map();
   if (!reduceMotion) {
     for (const id of movingCardIds) {
@@ -317,17 +414,73 @@ function renderBoard() {
   applyDynamicOverlap(columnEls);
 }
 
-// Default overlap, as a fraction of card height, for a card whose predecessor is face-down
-// vs. face-up (face-up needs more of itself showing so its corner index stays legible).
-const DEFAULT_FACE_DOWN_STEP_FRACTION = 0.157;
-const DEFAULT_FACE_UP_STEP_FRACTION = 0.343;
-const MIN_FACE_UP_STEP_PX = 14; // never compress so far a card becomes an unclickable sliver
+// Default ("natural"/uncompressed) overlap, as a fraction of card height, for a card whose
+// predecessor is face-down vs. face-up. FACE_UP_DEFAULT doubles as the "maximize" ceiling -
+// there's no reason to spread face-up cards out any further even if space allows it.
+const FACE_DOWN_DEFAULT_FRACTION = 0.157;
+const FACE_UP_DEFAULT_FRACTION = 0.343;
+const FACE_UP_MIN_LEGIBLE_FRACTION = 0.22; // floor that still shows a full rank+suit corner
+const FACE_DOWN_MIN_FRACTION = 0.05; // identity doesn't matter face-down - just presence/count
+const HARD_FLOOR_PX = 5; // absolute last resort, only to dodge literal offscreen overflow
 
-// Shrinks the overlap between a column's own stacked cards just enough that IT fits the
-// visible viewport height, instead of running off the bottom of the screen - cards scrunch
-// together rather than forcing the page to scroll. This is deliberately computed per
-// column: a long pile compresses on its own, but a short column next to it keeps its
-// normal, uncompressed spacing rather than shrinking just because some other pile is tall.
+// A column's face-down cards are always a contiguous prefix (the invariant the engine
+// itself maintains) - this just finds where that prefix ends.
+function countStepTypes(column) {
+  const faceDownCount = column.findIndex((card) => card.faceUp);
+  const fd = faceDownCount < 0 ? 0 : faceDownCount;
+  const fu = Math.max(0, column.length - 1 - fd);
+  return { fd, fu };
+}
+
+// The priority cascade this column's spacing follows, in order:
+// 1. At full default spacing for both kinds of step, does it already fit? Use that.
+// 2. Keep face-up at its default (maximize it) and let face-down absorb the compression,
+//    down to (but not below) face-down's own minimum sliver - identity doesn't matter on a
+//    hidden card, only that it's there, so it's the first and cheapest thing to compress.
+// 3. Face-down is maxed out; now compress face-up too, down to (but not below) the
+//    legibility floor that still shows a full rank+suit.
+// 4. Only if even that floor doesn't fit: breach it, rather than let the column run off
+//    the bottom of the screen - but never below a tiny absolute floor, where the column
+//    just accepts a bit of scrolling instead of degenerating further.
+function computeColumnSteps(column, cardHeight, availableExtra) {
+  const { fd, fu } = countStepTypes(column);
+  const faceDownDefault = cardHeight * FACE_DOWN_DEFAULT_FRACTION;
+  const faceUpDefault = cardHeight * FACE_UP_DEFAULT_FRACTION;
+  const faceUpMin = cardHeight * FACE_UP_MIN_LEGIBLE_FRACTION;
+  const faceDownMin = cardHeight * FACE_DOWN_MIN_FRACTION;
+
+  if (fd * faceDownDefault + fu * faceUpDefault <= availableExtra) {
+    return { faceDownStep: faceDownDefault, faceUpStep: faceUpDefault };
+  }
+
+  if (fd > 0) {
+    const neededFaceDown = (availableExtra - fu * faceUpDefault) / fd;
+    if (neededFaceDown >= faceDownMin) {
+      return { faceDownStep: neededFaceDown, faceUpStep: faceUpDefault };
+    }
+  }
+
+  const faceDownStep = faceDownMin;
+  if (fu === 0) {
+    // The exposed card has nothing after it - no face-up step exists to adjust at all.
+    return { faceDownStep, faceUpStep: faceUpDefault };
+  }
+  const neededFaceUp = (availableExtra - fd * faceDownStep) / fu;
+  if (neededFaceUp >= faceUpMin) {
+    return { faceDownStep, faceUpStep: neededFaceUp };
+  }
+  return { faceDownStep, faceUpStep: Math.max(HARD_FLOOR_PX, neededFaceUp) };
+}
+
+// True when the tableau is currently laid out as two rows of five (the portrait default) -
+// in that case each column only has half the vertical space to itself, not the whole board.
+function isPortraitTwoRowLayout() {
+  return !appearance.portraitSingleRow && window.matchMedia('(orientation: portrait)').matches;
+}
+
+// Applies computeColumnSteps()'s result to every column's actual card spacing. Deliberately
+// computed per column: a long pile compresses on its own, but a short column next to it
+// keeps its normal spacing rather than shrinking just because some other pile is tall.
 function applyDynamicOverlap(columnEls) {
   const widthSample = columnEls.find((el) => el.children.length > 0) || columnEls[0];
   if (!widthSample) return;
@@ -336,21 +489,18 @@ function applyDynamicOverlap(columnEls) {
   const cardHeight = columnWidth * (280 / 200);
 
   const boardTop = boardEl.getBoundingClientRect().top;
-  const availableHeight = Math.max(cardHeight, window.innerHeight - boardTop - 16);
+  let availableHeight = Math.max(cardHeight, window.innerHeight - boardTop - 16);
+  if (isPortraitTwoRowLayout()) {
+    // Two rows share the same vertical budget - each only gets about half of it, minus
+    // the gap between them.
+    const rowGapPx = parseFloat(getComputedStyle(boardEl).rowGap) || 0;
+    availableHeight = Math.max(cardHeight, (availableHeight - rowGapPx) / 2);
+  }
   const availableExtra = availableHeight - cardHeight;
-  const defaultFaceUpStep = cardHeight * DEFAULT_FACE_UP_STEP_FRACTION;
-  const defaultFaceDownStep = cardHeight * DEFAULT_FACE_DOWN_STEP_FRACTION;
 
   columnLayoutMetrics = columnEls.map((columnEl, columnIndex) => {
     const column = gameState.columns[columnIndex];
-
-    // Conservative worst case for THIS column only: assume every one of its own cards
-    // after the first needs the larger (face-up) step, then see how much that would need
-    // to shrink to make just this pile fit - unrelated to how tall any other column is.
-    const neededExtra = (column.length - 1) * defaultFaceUpStep;
-    const scale = neededExtra > 0 ? Math.max(0, Math.min(1, availableExtra / neededExtra)) : 1;
-    const faceUpStep = Math.max(MIN_FACE_UP_STEP_PX, defaultFaceUpStep * scale);
-    const faceDownStep = Math.max(MIN_FACE_UP_STEP_PX * 0.6, defaultFaceDownStep * scale);
+    const { faceDownStep, faceUpStep } = computeColumnSteps(column, cardHeight, availableExtra);
 
     Array.from(columnEl.children).forEach((cardEl, cardIndex) => {
       if (cardIndex === 0) {
@@ -390,7 +540,7 @@ function renderStock() {
 // a floating copy and slides it down and out, so dealing reads as "that card left the pile"
 // rather than the stack just silently getting one layer shorter.
 function animateStockDeparture() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (prefersReducedMotion()) return;
   const topLayer = stockEl.lastElementChild;
   if (!topLayer) return;
   const rect = topLayer.getBoundingClientRect();
@@ -456,8 +606,22 @@ function handleCardTap(columnIndex, cardIndex) {
   const candidateMoves = legalMoves(gameState).filter(
     (m) => m.type === 'move' && m.from === columnIndex && m.cardIndex === cardIndex
   );
-  if (candidateMoves.length === 0) return; // not a legal pickup, or no legal destination exists
+  if (candidateMoves.length === 0) {
+    flashNoLegalMove(columnIndex, cardIndex); // not a legal pickup, or no legal destination - say so, rather than nothing happening
+    return;
+  }
   commitMove(pickBestMove(gameState, candidateMoves));
+}
+
+// Brief, subtle feedback for a tap that can't go anywhere - a small shake under normal
+// motion, or just a quick outline flash under prefers-reduced-motion.
+function flashNoLegalMove(columnIndex, cardIndex) {
+  const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
+  const cardEl = columnEl && columnEl.querySelector(`.card[data-card-index="${cardIndex}"]`);
+  if (!cardEl) return;
+  const feedbackClass = prefersReducedMotion() ? 'noMoveFlash' : 'noMoveShake';
+  cardEl.classList.add(feedbackClass);
+  setTimeout(() => cardEl.classList.remove(feedbackClass), 350);
 }
 
 function handleStockTap() {
@@ -523,7 +687,7 @@ function animateHintMove(move, onDone) {
   const cardElements = cardRunCardElements(columnEl, move.cardIndex);
   const startRect = cardElements[0].getBoundingClientRect();
 
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (prefersReducedMotion()) {
     // No motion: just flash the source cards and destination column instead of traveling.
     const destColumnEl = boardEl.querySelector(`.column[data-column="${move.to}"]`);
     cardElements.forEach((el) => el.classList.add('hintFlash'));
@@ -567,40 +731,67 @@ function playHintSequence(moves, index) {
   animateHintMove(moves[index], () => playHintSequence(moves, index + 1));
 }
 
+// Within one column's movable run, every suffix of it is its own legal pickup (a smaller
+// cardIndex moves more of the run; a larger one peels off only its tail) - but picking up
+// anything short of the whole thing splits an already-correctly-sequenced same-suit run in
+// two, leaving part of it behind. That's rarely the move worth demonstrating, so for each
+// source column this keeps only its smallest legal cardIndex (the biggest intact chunk that
+// has anywhere to go) and drops every deeper, more-split alternative. Different destinations
+// for that SAME cardIndex are a real choice, not a split, so all of those are kept.
+function filterHintMoves(moves) {
+  const shallowestCardIndexByColumn = new Map();
+  for (const move of moves) {
+    const current = shallowestCardIndexByColumn.get(move.from);
+    if (current === undefined || move.cardIndex < current) {
+      shallowestCardIndexByColumn.set(move.from, move.cardIndex);
+    }
+  }
+  return moves.filter((move) => move.cardIndex === shallowestCardIndexByColumn.get(move.from));
+}
+
 function showHint() {
   if (hintAnimating) return; // a sequence is already playing - let it finish
-  const moves = legalMoves(gameState).filter((m) => m.type === 'move');
+  const moves = filterHintMoves(legalMoves(gameState).filter((m) => m.type === 'move'));
   if (moves.length === 0) return; // genuinely nothing to demonstrate right now
   hintAnimating = true;
   playHintSequence(moves, 0);
 }
 
-function columnCenterX(columnIndex) {
+// x = column's horizontal center (column widths are uniform, so this is stable); y = the
+// column's top edge rather than its vertical center, since content height (card count)
+// varies column to column but every column in the same grid row shares the same top.
+// That makes y a clean row discriminator in the two-row portrait layout, while in a
+// single-row layout every candidate shares the same y - adding an identical offset to
+// every distance, which leaves their relative ranking (and therefore the result) exactly
+// as it was when this only compared x.
+function columnPosition(columnIndex) {
   const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
   const rect = columnEl.getBoundingClientRect();
-  return rect.left + rect.width / 2;
+  return { x: rect.left + rect.width / 2, y: rect.top, rect };
 }
 
 // Picks a legal destination the dragged card has moved MORE than halfway toward - i.e. its
-// current center is closer to that column's center than to the origin column's center -
-// OR it's simply overlapping that column at all (covers adjacent columns, where "more than
+// current position is closer to that column's position than to the origin column's - OR
+// it's simply overlapping that column at all (covers adjacent columns, where "more than
 // halfway" can be a bigger ask than it should be even though the intent is obvious). Among
 // everything that clears either bar, the nearest one wins. Explicitly: "it's easy to undo
 // a bad guess, so default to moving it somewhere" rather than snapping back on anything
 // short of fully landed.
 function resolveDropColumn(ghostEl, fromColumn, candidateColumns) {
   const ghostRect = ghostEl.getBoundingClientRect();
-  const ghostCenterX = ghostRect.left + ghostRect.width / 2;
-  const distanceToOrigin = Math.abs(ghostCenterX - columnCenterX(fromColumn));
+  const ghostX = ghostRect.left + ghostRect.width / 2;
+  const ghostY = ghostRect.top;
+  const origin = columnPosition(fromColumn);
+  const distanceToOrigin = Math.hypot(ghostX - origin.x, ghostY - origin.y);
 
   let best = null;
   let bestDistance = Infinity;
   for (const columnIndex of candidateColumns) {
-    const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
-    const rect = columnEl.getBoundingClientRect();
-    const distanceToDestination = Math.abs(ghostCenterX - columnCenterX(columnIndex));
+    const dest = columnPosition(columnIndex);
+    const distanceToDestination = Math.hypot(ghostX - dest.x, ghostY - dest.y);
     const pastTheHalfwayPoint = distanceToDestination < distanceToOrigin;
-    const overlapsDestination = ghostRect.left < rect.right && ghostRect.right > rect.left;
+    const overlapsDestination = ghostRect.left < dest.rect.right && ghostRect.right > dest.rect.left
+      && ghostRect.top < dest.rect.bottom && ghostRect.bottom > dest.rect.top;
     if ((pastTheHalfwayPoint || overlapsDestination) && distanceToDestination < bestDistance) {
       bestDistance = distanceToDestination;
       best = columnIndex;
@@ -653,11 +844,14 @@ function onBoardPointerMove(event) {
     if (!isPickupStart(gameState, pending.column, pending.cardIndex)) return; // not a valid run at all
     const columnEl = boardEl.querySelector(`.column[data-column="${pending.column}"]`);
     const cardElements = cardRunCardElements(columnEl, pending.cardIndex);
+    const originRect = cardElements[0].getBoundingClientRect(); // remembered so an invalid drop can animate smoothly back to it
     const { ghost, grabOffsetX, grabOffsetY } = buildDragGhost(cardElements, event);
     pending.dragging = true;
     pending.ghost = ghost;
     pending.grabOffsetX = grabOffsetX;
     pending.grabOffsetY = grabOffsetY;
+    pending.originLeft = originRect.left;
+    pending.originTop = originRect.top;
     pending.hiddenEls = cardElements;
     cardElements.forEach((el) => { el.style.visibility = 'hidden'; });
   }
@@ -680,18 +874,47 @@ function onBoardPointerUp(event) {
       (m) => m.type === 'move' && m.from === pending.column && m.cardIndex === pending.cardIndex
     );
     const toColumn = resolveDropColumn(pending.ghost, pending.column, candidateMoves.map((m) => m.to));
-    pending.ghost.remove();
     const move = toColumn !== null ? candidateMoves.find((m) => m.to === toColumn) : undefined;
     if (move) {
+      pending.ghost.remove();
       commitMove(move, { animate: false });
     } else {
-      render(); // snap back - re-rendering from the unchanged state un-hides the originals
+      animateGhostReturn(pending);
     }
     return;
   }
 
   // No real drag happened (pointer never crossed the threshold) - treat it as a plain tap.
   handleCardTap(pending.column, pending.cardIndex);
+}
+
+// An invalid drop: smoothly slides the ghost back to exactly where it started, rather than
+// just snapping the real board back into view instantly. Nothing in gameState changed, so
+// once the ghost is gone and the originals are un-hidden, the board is already correct -
+// no render() needed.
+function animateGhostReturn(pending) {
+  const ghost = pending.ghost;
+  const cleanup = () => {
+    ghost.remove();
+    pending.hiddenEls.forEach((el) => { el.style.visibility = ''; });
+  };
+
+  const currentLeft = parseFloat(ghost.style.left) || 0;
+  const currentTop = parseFloat(ghost.style.top) || 0;
+  const alreadyHome = Math.abs(currentLeft - pending.originLeft) < 1 && Math.abs(currentTop - pending.originTop) < 1;
+  const reduceMotion = prefersReducedMotion();
+  // No position change means no transition ever fires - and reduced-motion skips the
+  // animation outright - so both cases clean up immediately instead of waiting forever.
+  if (alreadyHome || reduceMotion) {
+    cleanup();
+    return;
+  }
+
+  ghost.style.transition = 'left 180ms ease-out, top 180ms ease-out';
+  ghost.getBoundingClientRect(); // force a reflow so the transition above is committed before the position change below actually animates, instead of both landing in the same style recalculation
+  ghost.style.left = `${pending.originLeft}px`;
+  ghost.style.top = `${pending.originTop}px`;
+  ghost.addEventListener('transitionend', cleanup, { once: true });
 }
 
 function onBoardPointerCancel() {
@@ -765,8 +988,8 @@ function onGlobalKeyDown(event) {
 // click - changing any of them afterward overrides just that one piece, not the theme.
 
 const THEME_PRESETS = {
-  light: { faceDeck: 'publicDomain', back: 'spider-silk', background: 'green-felt' },
-  dark: { faceDeck: 'aiDarkClassic', back: 'spider-silk-dark', background: 'dark-charcoal' },
+  light: { faceDeck: 'aiSimplified', back: 'spider-silk', background: 'green-felt' },
+  dark: { faceDeck: 'aiDarkSimplified', back: 'spider-silk-dark', background: 'dark-charcoal' },
 };
 
 function populateAppearanceSelects() {
@@ -786,11 +1009,19 @@ function populateAppearanceSelects() {
   backgroundSelect.value = appearance.background;
   faceDeckSelect.value = appearance.faceDeck;
   backSelect.value = appearance.back;
+  handednessSelect.value = appearance.handedness;
+  portraitSingleRowCheckbox.checked = appearance.portraitSingleRow;
+  reducedMotionCheckbox.checked = appearance.reducedMotion;
 }
 
-function applyTheme() {
+// Syncs every appearance choice that's expressed as a root data-attribute (rather than
+// reflowing card art) onto <html> - theme/background colors, which hand is "primary", and
+// whether portrait splits into two rows. Called on load and whenever any of those change.
+function applyRootAttributes() {
   document.documentElement.dataset.theme = appearance.theme;
   document.documentElement.dataset.background = appearance.background;
+  document.documentElement.dataset.handedness = appearance.handedness;
+  document.documentElement.dataset.portraitLayout = appearance.portraitSingleRow ? 'single' : 'split';
 }
 
 function onThemeChange() {
@@ -799,13 +1030,13 @@ function onThemeChange() {
   backgroundSelect.value = appearance.background;
   faceDeckSelect.value = appearance.faceDeck;
   backSelect.value = appearance.back;
-  applyTheme();
+  applyRootAttributes();
   render();
 }
 
 function onBackgroundChange() {
   appearance = { ...appearance, background: backgroundSelect.value };
-  applyTheme();
+  applyRootAttributes();
 }
 
 function onFaceDeckChange() {
@@ -816,6 +1047,21 @@ function onFaceDeckChange() {
 function onBackChange() {
   appearance = { ...appearance, back: backSelect.value };
   render();
+}
+
+function onHandednessChange() {
+  appearance = { ...appearance, handedness: handednessSelect.value };
+  applyRootAttributes();
+}
+
+function onPortraitSingleRowChange() {
+  appearance = { ...appearance, portraitSingleRow: portraitSingleRowCheckbox.checked };
+  applyRootAttributes();
+  recomputeOverlapSoon();
+}
+
+function onReducedMotionChange() {
+  appearance = { ...appearance, reducedMotion: reducedMotionCheckbox.checked };
 }
 
 // ---- Wiring up the page ----
@@ -836,6 +1082,9 @@ themeSelect.addEventListener('change', onThemeChange);
 backgroundSelect.addEventListener('change', onBackgroundChange);
 faceDeckSelect.addEventListener('change', onFaceDeckChange);
 backSelect.addEventListener('change', onBackChange);
+handednessSelect.addEventListener('change', onHandednessChange);
+portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
+reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
 saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
 
 // Column width and available height both depend on the viewport - recompute the overlap
@@ -857,5 +1106,5 @@ window.addEventListener('orientationchange', () => setTimeout(recomputeOverlapSo
 const savedDefaults = loadSavedDefaults();
 if (savedDefaults) applySavedDefaults(savedDefaults);
 populateAppearanceSelects();
-applyTheme();
+applyRootAttributes();
 startNewGame();
