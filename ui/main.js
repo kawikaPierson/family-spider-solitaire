@@ -14,6 +14,10 @@ const DRAG_THRESHOLD_PX = 6;
 let gameState = null;
 let history = [];
 let pendingPointer = null; // tracks one pointerdown-to-pointerup gesture, tap or drag
+// A "keep playing" answer to the stuck-game prompt (see maybeOfferRestart) holds for the
+// rest of this game - reset whenever a fresh deal starts, in startNewGame/restartGame.
+let suppressStuckPrompt = false;
+let stuckPromptOpen = false; // guards against a second prompt opening while one's already up
 // Lets a repeated tap on the card a tap-move just placed cycle through its other legal
 // destinations instead of re-landing on the same "best" one every time. null whenever the
 // last thing that happened wasn't an auto-committed tap move. See handleCardTap.
@@ -210,16 +214,37 @@ async function startNewGame() {
   }
   gameState = createGame(randomSeed(), currentRuleSelections());
   history = [];
+  suppressStuckPrompt = false;
   animateInitialDeal();
 }
 
-async function restartGame() {
+// `skipConfirm` lets maybeOfferRestart trigger a restart without asking "are you sure" twice -
+// it's already the answer to a more specific question ("restart, since you're stuck?").
+async function restartGame({ skipConfirm = false } = {}) {
   if (!gameState) return;
-  const proceed = await showConfirm('Restart this deal from the very beginning?');
-  if (!proceed) return;
+  if (!skipConfirm) {
+    const proceed = await showConfirm('Restart this deal from the very beginning?');
+    if (!proceed) return;
+  }
   gameState = createGame(gameState.seed, gameState.rules);
   history = [];
+  suppressStuckPrompt = false;
   animateInitialDeal();
+}
+
+// Surfaces the stuck state as an actual question rather than leaving it to the easy-to-miss
+// status-bar text alone. Only ever asks once per game - "keep playing" holds until the next
+// new game or restart (see suppressStuckPrompt).
+async function maybeOfferRestart() {
+  if (suppressStuckPrompt || stuckPromptOpen) return;
+  stuckPromptOpen = true;
+  const restart = await showConfirm('No more moves or deals available.\nRestart this deal?');
+  stuckPromptOpen = false;
+  if (restart) {
+    restartGame({ skipConfirm: true });
+  } else {
+    suppressStuckPrompt = true;
+  }
 }
 
 const UNDO_TRAVEL_MS = 140; // a little snappier than a committed move's 200ms travel - reversing should read as quick
@@ -587,9 +612,10 @@ function render() {
   renderBoard();
   renderStock();
   renderCompletedRow();
-  renderStatus();
+  const isStuck = renderStatus();
   undoButton.disabled = history.length === 0;
   persistGameSession();
+  if (isStuck) maybeOfferRestart();
 }
 
 function renderBoard() {
@@ -848,20 +874,23 @@ function renderCompletedRow() {
   }
 }
 
+// Returns whether the game is stuck (no legal moves or deals) - render() uses this to decide
+// whether to actively offer a restart, beyond just this passive status text.
 function renderStatus() {
   if (isWon(gameState)) {
     statusEl.textContent = 'You win!';
     statusEl.className = 'status won';
-    return;
+    return false;
   }
   const moves = legalMoves(gameState);
   if (moves.length === 0) {
     statusEl.textContent = 'No more moves or deals available. Undo or restart to keep going.';
     statusEl.className = 'status stuck';
-    return;
+    return true;
   }
   statusEl.textContent = '';
   statusEl.className = 'status';
+  return false;
 }
 
 // ---- Tapping a card immediately commits to whatever the best legal destination is, if one
