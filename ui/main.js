@@ -1235,35 +1235,12 @@ async function onInstallButtonClick() {
   openInstallInfo();
 }
 
-// True only once the exact set of files this version precached is actually sitting in
-// Cache Storage - not merely "a service worker is active", since install (the step that
-// populates the cache) and activate are separate lifecycle events.
-async function checkOfflineReady() {
-  if (!('caches' in window) || !window.PRECACHE_VERSION || !window.PRECACHE_URLS) return false;
-  try {
-    const cache = await caches.open(`spider-precache-${window.PRECACHE_VERSION}`);
-    const keys = await cache.keys();
-    return keys.length >= window.PRECACHE_URLS.length;
-  } catch {
-    return false;
-  }
-}
-
-async function refreshOfflineStatus() {
-  if (!('serviceWorker' in navigator)) {
-    offlineStatusText.textContent = 'Offline play isn’t supported in this browser.';
-    return;
-  }
-  const ready = await checkOfflineReady();
-  offlineStatusText.textContent = ready
-    ? 'Offline-ready.'
-    : 'Preparing for offline play… (stay online a moment longer)';
-}
-
 // Asks the service worker that's ACTUALLY in control right now what version it is, rather
-// than trusting window.PRECACHE_VERSION (this page's own script tag, which could itself be
-// a stale cached copy) - the one honest way to verify whether an update really took, instead
-// of inferring it from whether the update banner happens to still be showing.
+// than trusting window.PRECACHE_VERSION (this page's own script tag - frozen at whatever
+// moment this exact page loaded it, which can go stale if the controller later changes
+// without this page itself reloading, e.g. clients.claim() grabbing a second open tab) -
+// the one honest way to verify what's really running, instead of inferring it from a
+// value that isn't guaranteed to track the live controller.
 function queryControllerVersion() {
   return new Promise((resolve) => {
     if (!navigator.serviceWorker.controller) {
@@ -1284,6 +1261,36 @@ async function refreshBuildVersion() {
   }
   const version = await queryControllerVersion();
   buildVersionText.textContent = version ? `Build: ${version}` : '';
+}
+
+// True only once the exact set of files the ACTIVE controller precached is actually sitting
+// in Cache Storage - not merely "a service worker is active" (install, the step that
+// populates the cache, and activate are separate lifecycle events), and keyed off the live
+// controller's own version (see queryControllerVersion above) rather than this page's
+// possibly-stale window.PRECACHE_VERSION, which would check a cache name that doesn't match
+// reality and report "not ready" forever.
+async function checkOfflineReady() {
+  if (!('caches' in window)) return false;
+  try {
+    const version = await queryControllerVersion();
+    if (!version) return false;
+    const cache = await caches.open(`spider-precache-${version}`);
+    const keys = await cache.keys();
+    return window.PRECACHE_URLS ? keys.length >= window.PRECACHE_URLS.length : keys.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshOfflineStatus() {
+  if (!('serviceWorker' in navigator)) {
+    offlineStatusText.textContent = 'Offline play isn’t supported in this browser.';
+    return;
+  }
+  const ready = await checkOfflineReady();
+  offlineStatusText.textContent = ready
+    ? 'Offline-ready.'
+    : 'Preparing for offline play… (stay online a moment longer)';
 }
 
 // A new worker installs and sits WAITING rather than activating immediately (see
