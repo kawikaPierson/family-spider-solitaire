@@ -422,11 +422,10 @@ html, body {
   text-transform: uppercase;
 }
 
-/* The Undo icon specifically reads small relative to how much room the button has - 50%
-   bigger than the button's own font-size. The svg itself is sized in em off of this span's
-   own font-size, so it scales the same way the old text glyph did. */
+/* The svg itself is sized in em off of this span's own font-size, so this is what actually
+   controls the icon's size relative to the button. */
 #undoButton .icon {
-  font-size: 1.5em;
+  font-size: 1.2em;
 }
 
 #undoButton .icon svg {
