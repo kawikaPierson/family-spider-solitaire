@@ -38,6 +38,7 @@ let hintAnimating = false; // true while a Hint sequence is playing through its 
 
 const boardEl = document.getElementById('board');
 const stockEl = document.getElementById('stock');
+const stockRowEl = document.getElementById('stockRow');
 const statusEl = document.getElementById('status');
 const undoButton = document.getElementById('undoButton');
 const completedRowEl = document.getElementById('completedRow');
@@ -1394,7 +1395,7 @@ function registerServiceWorker() {
 // ---- Wiring up the page ----
 
 boardEl.addEventListener('pointerdown', onBoardPointerDown);
-stockEl.addEventListener('click', handleStockTap);
+stockRowEl.addEventListener('click', handleStockTap);
 document.getElementById('newGameButton').addEventListener('click', startNewGame);
 document.getElementById('restartButton').addEventListener('click', restartGame);
 undoButton.addEventListener('click', undo);

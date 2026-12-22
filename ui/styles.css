@@ -52,7 +52,7 @@ html, body {
   overscroll-behavior-y: contain;
 }
 
-#board, #stock {
+#board, #stockRow {
   touch-action: none;
 }
 
@@ -139,6 +139,17 @@ html, body {
   cursor: pointer;
 }
 
+/* A plain text label reads as "this is a button" more reliably than size alone does -
+   ties into the same brass accent used for borders/buttons elsewhere in the bar. */
+#dealLabel {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.85em;
+  color: var(--brass);
+  white-space: nowrap;
+}
+
 /* Portrait's top bar left-aligns the stock pile (see the two-row #topBar grid below) with
    nothing to its left - but renderStock() fans each remaining-deal layer out LEFTWARD from
    the stock's own box (a negative translateX in main.js), so with no margin here they ran
@@ -188,6 +199,11 @@ html, body {
 /* Landscape has no height to spare - cut the status bar's own vertical padding to a fifth. */
 @media (orientation: landscape) {
   .status { padding-top: 0.08rem; padding-bottom: 0.08rem; min-height: 0.28em; }
+}
+/* Portrait has more headroom than landscape, but the status bar's full padding is still
+   more air than it needs above the tableau - cut by half rather than landscape's fifth. */
+@media (orientation: portrait) {
+  .status { padding-top: 0.2rem; padding-bottom: 0.2rem; min-height: 0.7em; }
 }
 
 #board {
