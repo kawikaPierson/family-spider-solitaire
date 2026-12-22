@@ -8,7 +8,7 @@ browser or device.
 - `manifest.webmanifest` is valid JSON with the required fields (`name`, `icons` including
   192/512 `any` and `maskable` purposes, `start_url`, `display`).
 - Every one of the 293 URLs the service worker precaches (`sw-precache-manifest.js`) resolves
-  with HTTP 200 from a local server - if any were missing, `cache.addAll()` in `sw.js` would
+  with HTTP 200 from a local server - if any were missing, `cache.addAll()` in `service-worker.js` would
   fail atomically and silently skip precaching everything.
 - `start_url`, `scope`, icon paths, and the service worker's own `importScripts()`/registration
   path all resolve correctly both at a bare localhost root and under
@@ -26,7 +26,7 @@ None of this proves a browser will actually *offer* to install the app or that a
 2. Open DevTools → **Application** tab.
 3. **Manifest** section: confirms name, icons, start_url, theme color all parsed correctly,
    and flags anything invalid.
-4. **Service Workers** section: should show `sw.js` as activated and running.
+4. **Service Workers** section: should show `service-worker.js` as activated and running.
 5. Check **"Offline"** in that same panel, then reload the page - the game should load and
    be fully playable with zero network requests succeeding.
 6. Run a **Lighthouse** audit (Lighthouse tab → category "Progressive Web App" isn't a
@@ -75,7 +75,7 @@ only the `apple-touch-icon` link tag and `apple-mobile-web-app-*` meta tags (alr
    silently changing underneath you mid-session.
 4. Click **Update Now** - the page reloads once, onto the new version.
 5. Confirm appearance settings, hotkeys, and the saved-default settings (**Save as
-   Default**) all survived - they live in `localStorage`, which nothing in `sw.js` ever
+   Default**) all survived - they live in `localStorage`, which nothing in `service-worker.js` ever
    touches; only old *Cache Storage* entries (the previous version's precached files) are
    cleaned up.
 

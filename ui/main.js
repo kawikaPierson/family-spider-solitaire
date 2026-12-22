@@ -1285,7 +1285,7 @@ async function refreshUpdateStatus() {
   }
 }
 
-// A new service worker is installed and WAITING, not yet active - see sw.js's own comment
+// A new service worker is installed and WAITING, not yet active - see service-worker.js's own comment
 // on why it never calls skipWaiting() itself. Telling the player and letting them choose
 // when to reload keeps an update from ever interrupting a game in progress.
 let waitingWorker = null;
@@ -1359,7 +1359,7 @@ function registerServiceWorker() {
 
   window.addEventListener('load', async () => {
     try {
-      const registration = await navigator.serviceWorker.register('./sw.js');
+      const registration = await navigator.serviceWorker.register('./service-worker.js');
       // Covers a waiting worker that already existed before this page even registered (a
       // second tab opened after an update downloaded in the first one). Off by default
       // (the row starts `hidden` in the markup) until this - or the periodic check below -
@@ -1375,7 +1375,7 @@ function registerServiceWorker() {
         });
       });
 
-      // The browser only checks for a new sw.js on its own roughly once a day - far too
+      // The browser only checks for a new service-worker.js on its own roughly once a day - far too
       // rare for a session that might stay open a lot longer than that. Asking it to check
       // again periodically (and whenever the tab comes back into view) is what actually
       // adds the button back automatically once a real update exists, rather than only
