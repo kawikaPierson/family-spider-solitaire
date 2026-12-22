@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
       - run: npm ci
       # Regenerated here so a missed local run can't ship a stale cache version (see
       # service-worker.js's BUILD_ID comment for why that matters).
@@ -33,7 +33,7 @@ jobs:
       # it was only needed for the generate step above.
       - run: rm -rf node_modules
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: '.'
       - id: deployment
