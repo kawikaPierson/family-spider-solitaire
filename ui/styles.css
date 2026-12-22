@@ -145,9 +145,12 @@ html, body {
    renderStock() wipes and rebuilds #stock's own contents on every render. */
 #dealLabel {
   position: absolute;
-  left: 50%;
+  /* Right-justified near the stock's own right edge - the stable one, since renderStock()
+     fans every remaining-deal layer out LEFTWARD from the frontmost (rightmost) layer, so
+     this position never shifts as the pile depletes. */
+  right: 8%;
   top: 50%;
-  transform: translate(-50%, -50%);
+  transform: translateY(-50%);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
