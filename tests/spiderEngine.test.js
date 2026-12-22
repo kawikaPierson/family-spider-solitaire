@@ -10,6 +10,7 @@ import {
   applyMove,
   dealStock,
   isWon,
+  isPickupStart,
   serialize,
   stateKey,
 } from '../engine/spiderEngine.js';
@@ -76,6 +77,30 @@ test('legalMoves only offers the deal when the empty-column rule allows it', () 
   assert.ok(movesWhenPermissive.some((m) => m.type === 'deal'));
 });
 
+test('isPickupStart recognizes every suffix of a movable run, even with nowhere to put it', () => {
+  // Three same-suit descending cards with no legal destination anywhere on the board -
+  // every position within the run should still count as a valid pickup (just one that
+  // would snap back if dropped), not just the deepest/full-run position.
+  const makeCard = (rank, faceUp) => ({ id: rank, rank, suit: 'spades', faceUp });
+  // Every other column holds a non-matching, non-empty card (an ace) so there's truly no
+  // legal destination anywhere - not even "any empty column accepts anything".
+  const state = {
+    version: 1,
+    seed: 'fixture',
+    rules: RULES,
+    columns: [
+      [makeCard(7, true), makeCard(6, true), makeCard(5, true)],
+      ...Array.from({ length: 9 }, () => [makeCard(1, true)]),
+    ],
+    stock: [],
+    completedRuns: [],
+  };
+  assert.equal(isPickupStart(state, 0, 0), true); // the 7 (whole run)
+  assert.equal(isPickupStart(state, 0, 1), true); // the 6 (middle of the run)
+  assert.equal(isPickupStart(state, 0, 2), true); // the 5 (just the exposed card)
+  assert.equal(legalMoves(state).some((m) => m.type === 'move'), false, 'no destination exists for any of them');
+});
+
 test('applyMove rejects a move that legalMoves did not offer', () => {
   const state = createGame('illegal-move-check', RULES);
   assert.throws(() => applyMove(state, { type: 'move', from: 0, cardIndex: 0, to: 1 }));
@@ -97,10 +122,10 @@ test('completing a full King-to-Ace suited run removes it and credits completedR
       [], [], [], [], [], [], [], [],
     ],
     stock: [],
-    completedRuns: 0,
+    completedRuns: [],
   };
   const next = applyMove(state, { type: 'move', from: 1, cardIndex: 1, to: 0 });
-  assert.equal(next.completedRuns, 1);
+  assert.deepEqual(next.completedRuns, ['spades']);
   assert.equal(next.columns[0].length, 0);
   // The card beneath the moved Ace must have been revealed as part of the same transaction.
   assert.equal(next.columns[1].length, 1);
@@ -110,7 +135,7 @@ test('completing a full King-to-Ace suited run removes it and credits completedR
 test('eight completed runs is a win', () => {
   const state = createGame('win-check', RULES);
   assert.equal(isWon(state), false);
-  assert.equal(isWon({ ...state, completedRuns: 8 }), true);
+  assert.equal(isWon({ ...state, completedRuns: new Array(8).fill('spades') }), true);
 });
 
 test('a long randomized playthrough never breaks core invariants', () => {
@@ -126,7 +151,7 @@ test('a long randomized playthrough never breaks core invariants', () => {
 
         // Card count and identity must be conserved - nothing created, destroyed, or duplicated.
         const cards = allCardsInPlay(state);
-        assert.equal(cards.length + state.completedRuns * 13, 104);
+        assert.equal(cards.length + state.completedRuns.length * 13, 104);
         const uniqueIds = new Set(cards.map((c) => c.id));
         assert.equal(uniqueIds.size, cards.length, 'no duplicate card ids');
 

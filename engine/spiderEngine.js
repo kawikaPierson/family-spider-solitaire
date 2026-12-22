@@ -78,7 +78,10 @@ export function createGame(seed, rules) {
     rules: { suitCount, allowDealOnEmptyColumn },
     columns,
     stock,
-    completedRuns: 0,
+    // One entry per completed King-to-Ace run, in the order they were completed, recording
+    // which suit it was - this is what lets the UI show e.g. an ace of hearts in the second
+    // completed-run slot rather than just a count. isWon() just checks the array's length.
+    completedRuns: [],
   };
 }
 
@@ -104,6 +107,15 @@ function isValidPickup(column, startIndex) {
   if (startIndex < 0 || startIndex >= column.length) return false;
   if (!column[startIndex].faceUp) return false;
   return startIndex >= findMovableRunStart(column);
+}
+
+// True if cardIndex is a legal place to pick up a run in this column - i.e. a face-up,
+// same-suit, descending-by-one chain all the way to the exposed end - regardless of whether
+// any destination for it currently exists. Lets the UI allow starting a drag on any
+// movable run and only worry about "is there anywhere to put it" at drop time, rather than
+// refusing to even pick the card up.
+export function isPickupStart(state, column, cardIndex) {
+  return isValidPickup(state.columns[column], cardIndex);
 }
 
 // Enumerates every legal move from the given state: every (source column, pickup position,
@@ -142,14 +154,14 @@ export function legalMoves(state) {
 }
 
 // If the exposed end of a column is a complete, face-up, same-suit King-to-Ace run, removes
-// it and reports that a run completed. Pure - returns a new column array rather than
+// it and reports which suit completed. Pure - returns a new column array rather than
 // mutating the one passed in.
 function extractCompletedRun(column) {
-  if (column.length < CARDS_PER_SUIT) return { column, completed: false };
+  if (column.length < CARDS_PER_SUIT) return { column, completedSuit: null };
   const tail = column.slice(column.length - CARDS_PER_SUIT);
   const isCompleteRun = tail.every((card, i) => card.faceUp && card.suit === tail[0].suit && card.rank === CARDS_PER_SUIT - i);
-  if (!isCompleteRun) return { column, completed: false };
-  return { column: column.slice(0, column.length - CARDS_PER_SUIT), completed: true };
+  if (!isCompleteRun) return { column, completedSuit: null };
+  return { column: column.slice(0, column.length - CARDS_PER_SUIT), completedSuit: tail[0].suit };
 }
 
 // Flips the newly-exposed card face-up if a column was just left with a hidden card on top.
@@ -170,12 +182,12 @@ function stabilizeColumn(column, completedRunsSoFar) {
   let current = column;
   let completedRuns = completedRunsSoFar;
   for (;;) {
-    const { column: afterRemoval, completed } = extractCompletedRun(current);
-    if (!completed) {
+    const { column: afterRemoval, completedSuit } = extractCompletedRun(current);
+    if (!completedSuit) {
       current = afterRemoval;
       break;
     }
-    completedRuns += 1;
+    completedRuns = completedRuns.concat(completedSuit);
     current = revealExposedCard(afterRemoval);
   }
   current = revealExposedCard(current);
@@ -240,7 +252,7 @@ export function dealStock(state) {
 
 // Eight completed suited runs (all 104 cards cleared away) is the win condition.
 export function isWon(state) {
-  return state.completedRuns === 8;
+  return state.completedRuns.length === 8;
 }
 
 // A canonical string key for a state, used later for transposition/solver work - encodes
@@ -251,7 +263,7 @@ export function stateKey(state) {
   const cardKey = (card) => `${card.rank}${card.suit[0]}${card.faceUp ? 'u' : 'd'}`;
   const columnsKey = state.columns.map((column) => column.map(cardKey).join(',')).join('|');
   const stockKey = state.stock.map(cardKey).join(',');
-  return `${state.rules.suitCount}:${state.rules.allowDealOnEmptyColumn}:${state.completedRuns}:${columnsKey}:${stockKey}`;
+  return `${state.rules.suitCount}:${state.rules.allowDealOnEmptyColumn}:${state.completedRuns.join(',')}:${columnsKey}:${stockKey}`;
 }
 
 export function serialize(state) {

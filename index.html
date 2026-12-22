@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light" data-background="green-felt">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,26 +8,99 @@
 </head>
 <body>
   <div id="topBar">
-    <button id="newGameButton">New Game</button>
-    <button id="restartButton">Restart</button>
-    <button id="undoButton">Undo</button>
-    <label>Suits
-      <select id="suitCountSelect">
-        <option value="1">1</option>
-        <option value="2">2</option>
-        <option value="4">4</option>
-      </select>
-    </label>
-    <label><input type="checkbox" id="allowEmptyDealCheckbox"> Allow deal on empty column</label>
-    <div class="spacer"></div>
-    <div class="counters">Completed suits: <span id="completedCount">0</span>/8</div>
-    <div id="stockRow">
-      <div id="stock"></div>
-      <span class="counters"><span id="stockCount">0</span> left</span>
+    <div class="topBarGroup topBarLeft">
+      <button id="newGameButton">New Game</button>
+      <button id="restartButton">Restart</button>
+      <button id="settingsButton" aria-haspopup="true" aria-expanded="false">Settings</button>
+      <label>Suits
+        <select id="suitCountSelect">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="4">4</option>
+        </select>
+      </label>
+    </div>
+    <div class="topBarGroup topBarCenter">
+      <div id="stockRow">
+        <div id="stock" aria-label="Stock"></div>
+      </div>
+    </div>
+    <div class="topBarGroup topBarRight">
+      <div id="completedRow" aria-label="Completed runs"></div>
     </div>
   </div>
   <div id="status" class="status"></div>
   <div id="board"></div>
+
+  <button id="undoButton" title="Undo (U)">&#8630;<span>Undo</span></button>
+  <button id="hintButton" title="Hint (H)">?<span>Hint</span></button>
+
+  <div id="settingsPanel" class="settingsPanel" hidden>
+    <h2>Settings</h2>
+
+    <section>
+      <h3>Appearance</h3>
+      <p class="hint">These take effect immediately, on the current game too.</p>
+      <label class="settingsRow">Theme
+        <select id="themeSelect">
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label class="settingsRow">Background
+        <select id="backgroundSelect">
+          <option value="green-felt">Green Felt</option>
+          <option value="dark-charcoal">Dark Charcoal</option>
+          <option value="muted-blue">Muted Blue</option>
+        </select>
+      </label>
+      <label class="settingsRow">Card faces
+        <select id="faceDeckSelect"></select>
+      </label>
+      <label class="settingsRow">Card backs
+        <select id="backSelect"></select>
+      </label>
+    </section>
+
+    <section>
+      <h3>Hotkeys</h3>
+      <div class="settingsRow">
+        Undo
+        <button id="undoHotkeyButton" class="hotkeyButton">U</button>
+      </div>
+      <div class="settingsRow">
+        Hint
+        <button id="hintHotkeyButton" class="hotkeyButton">H</button>
+      </div>
+      <p class="hint">Click a key, then press the key you want it bound to.</p>
+    </section>
+
+    <section class="checkboxSection">
+      <h3>Options</h3>
+      <label class="checkboxRow">
+        <input type="checkbox" id="allowEmptyDealCheckbox" class="bigCheckbox">
+        Allow dealing onto an empty column
+      </label>
+    </section>
+
+    <section>
+      <button id="saveDefaultsButton">Save as Default</button>
+      <p class="hint">Saves everything above on this device, so new sessions start with it.</p>
+    </section>
+
+    <button id="closeSettingsButton">Close</button>
+  </div>
+  <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>
+
+  <div id="confirmDialog" class="settingsPanel confirmDialog" hidden role="alertdialog" aria-modal="true">
+    <p id="confirmMessage"></p>
+    <div class="confirmActions">
+      <button id="confirmCancelButton">Cancel</button>
+      <button id="confirmOkButton" class="confirmOk">OK</button>
+    </div>
+  </div>
+  <div id="confirmBackdrop" class="settingsBackdrop" hidden></div>
+
   <script type="module" src="ui/main.js"></script>
 </body>
 </html>

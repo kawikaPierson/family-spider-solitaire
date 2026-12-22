@@ -1,0 +1,62 @@
+[
+  {
+    "id": "crimson-lattice",
+    "name": "Crimson Lattice",
+    "theme": "light",
+    "file": "crimson-lattice.svg"
+  },
+  {
+    "id": "blue-rosette",
+    "name": "Blue Rosette",
+    "theme": "light",
+    "file": "blue-rosette.svg"
+  },
+  {
+    "id": "charcoal-geometry",
+    "name": "Charcoal Geometry",
+    "theme": "dark",
+    "file": "charcoal-geometry.svg"
+  },
+  {
+    "id": "midnight-rosettes",
+    "name": "Midnight Rosettes",
+    "theme": "dark",
+    "file": "midnight-rosettes.svg"
+  },
+  {
+    "id": "amethyst",
+    "name": "Amethyst",
+    "theme": "dark",
+    "file": "amethyst.svg"
+  },
+  {
+    "id": "deep-jade",
+    "name": "Deep Jade",
+    "theme": "dark",
+    "file": "deep-jade.svg"
+  },
+  {
+    "id": "spider-silk",
+    "name": "Spider Silk",
+    "theme": "light",
+    "file": "spider-silk.svg"
+  },
+  {
+    "id": "spider-silk-dark",
+    "name": "Spider Silk Dark",
+    "theme": "dark",
+    "file": "spider-silk-dark.svg"
+  },
+  {
+    "id": "botanical",
+    "name": "Botanical",
+    "theme": "light",
+    "file": "botanical.svg"
+  },
+  {
+    "id": "art-deco",
+    "name": "Art Deco",
+    "theme": "light",
+    "file": "art-deco.svg"
+  }
+]

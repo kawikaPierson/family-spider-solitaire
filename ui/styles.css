@@ -1,8 +1,31 @@
-:root {
-  --felt-dark: #15402c;
-  --felt-deep: #0e2a1c;
+/* Theme (light/dark) controls text/chrome contrast only. Background controls the table's
+   own color/texture. The two are independent selectors - any theme with any background -
+   same philosophy as card face/back not restricting each other. */
+:root,
+:root[data-theme="light"] {
   --brass: #c9a35a;
   --ivory: #f2ead9;
+}
+
+:root[data-theme="dark"] {
+  --brass: #d4b06c;
+  --ivory: #ece7d8;
+}
+
+:root,
+:root[data-background="green-felt"] {
+  --felt-dark: #15402c;
+  --felt-deep: #0e2a1c;
+}
+
+:root[data-background="dark-charcoal"] {
+  --felt-dark: #111a20;
+  --felt-deep: #0a1115;
+}
+
+:root[data-background="muted-blue"] {
+  --felt-dark: #1c3a4a;
+  --felt-deep: #122530;
 }
 
 * { box-sizing: border-box; }
@@ -25,11 +48,24 @@ html, body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1rem;
-  padding: 0.6rem 1rem;
+  padding: 0.75rem 1.25rem;
   background: var(--felt-deep);
   border-bottom: 2px solid var(--brass);
+  font-size: 1.15rem;
 }
+
+/* Three equal-width groups, each centering its own content - this is what makes the
+   middle group (the stock pile) sit at the true horizontal center of the bar regardless
+   of how wide the left/right groups are, rather than just being "whatever's left over". */
+.topBarGroup {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex: 1;
+}
+.topBarLeft { justify-content: flex-start; }
+.topBarCenter { justify-content: center; }
+.topBarRight { justify-content: flex-end; }
 
 #topBar button, #topBar select, #topBar label {
   font: inherit;
@@ -40,7 +76,7 @@ html, body {
   background: transparent;
   border: 1px solid var(--brass);
   border-radius: 999px;
-  padding: 0.4rem 1rem;
+  padding: 0.55rem 1.3rem;
   cursor: pointer;
 }
 
@@ -53,15 +89,14 @@ html, body {
   background: var(--felt-dark);
   border: 1px solid var(--brass);
   border-radius: 6px;
-  padding: 0.3rem 0.5rem;
+  padding: 0.4rem 0.6rem;
+  font-size: 1rem;
 }
-
-.spacer { flex: 1; }
 
 .counters {
   font-variant-numeric: tabular-nums;
-  font-size: 0.85rem;
-  opacity: 0.85;
+  font-size: 1.1rem;
+  opacity: 0.9;
 }
 
 #stockRow {
@@ -71,9 +106,24 @@ html, body {
   cursor: pointer;
 }
 
+/* Stock is deliberately wider and shorter than an actual card's proportions - true card
+   proportions read as too tall/skinny at this spot in the top bar. The art inside still
+   keeps its own real aspect ratio via object-fit: contain, just letterboxed a bit. */
 #stock {
-  width: 60px;
-  aspect-ratio: 200 / 280;
+  position: relative;
+  width: 112px;
+  height: 78px;
+}
+
+/* Each remaining-deal layer stacks directly on top of the others (position: absolute takes
+   it out of normal flow) with only a small transform offset distinguishing them, rather
+   than stacking vertically in the box model like a tableau column would. */
+#stock .card {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
 }
 
 #stock.empty {
@@ -104,11 +154,6 @@ html, body {
   border-radius: 10px;
 }
 
-.column.validDestination {
-  outline: 2px dashed var(--brass);
-  outline-offset: 2px;
-}
-
 .card {
   position: relative;
   width: 100%;
@@ -120,19 +165,25 @@ html, body {
 .card.afterFaceDown { margin-top: -118%; }
 .card.afterFaceUp { margin-top: -92%; }
 
-.card.selected {
-  outline: 3px solid var(--brass);
-  outline-offset: 2px;
-  border-radius: 10px;
-}
-
 .card .cardArt,
+.card .cardBackArt,
 .card svg {
   width: 100%;
   height: 100%;
   display: block;
+  /* Different decks have different native aspect ratios (the newer sets are 110x172,
+     narrower than this box's fixed 200:280) - contain instead of stretching keeps every
+     deck's proportions correct, just letterboxed slightly within the same card slot. */
+  object-fit: contain;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
   pointer-events: none;
+}
+
+/* A face-up card that isn't currently part of a movable run (the suited descending
+   sequence breaks above it) reads as dimmer/grayer than the portion that can actually be
+   picked up - same drop-shadow, just darker and a little desaturated. */
+.card.notMovable .cardArt {
+  filter: brightness(0.55) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 
 #stock .card { cursor: pointer; }
@@ -153,7 +204,223 @@ html, body {
   .card { transition: outline-color 0.1s ease; }
 }
 
+/* ---- Completed-run slots: eight small squares that fill in with an ace as each suited
+   run is cleared, instead of a plain "0/8" counter. ---- */
+#completedRow {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.completedSlot {
+  width: 60px;
+  aspect-ratio: 200 / 280;
+  border: 1px solid var(--brass);
+  border-radius: 4px;
+  opacity: 0.35;
+  overflow: hidden;
+}
+
+.completedSlot.filled {
+  opacity: 1;
+}
+
+.completedSlot img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ---- Floating action buttons: Undo (bottom-right) and Hint (bottom-left), both large and
+   isolated from New Game/Restart/Settings since those two get used constantly while the
+   toolbar buttons are rare - deliberately far apart to avoid mis-taps between them. ---- */
+#undoButton,
+#hintButton {
+  position: fixed;
+  bottom: 1.25rem;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: none;
+  background: var(--brass);
+  color: var(--felt-deep);
+  font: inherit;
+  font-weight: 700;
+  font-size: 2.6rem;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+}
+
+#undoButton { right: 1.25rem; }
+#hintButton { left: 1.25rem; }
+
+#undoButton span,
+#hintButton span {
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+#undoButton:disabled,
+#hintButton:disabled {
+  opacity: 0.35;
+  cursor: default;
+  box-shadow: none;
+}
+
+/* Reduced-motion fallback for hints: flash instead of animating travel. */
+.hintFlash {
+  outline: 3px solid var(--brass);
+  outline-offset: 2px;
+}
+
+/* ---- Settings panel ---- */
+.settingsBackdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 60;
+}
+
+.settingsPanel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 61;
+  width: min(420px, 92vw);
+  max-height: 85vh;
+  overflow-y: auto;
+  background: var(--felt-deep);
+  border: 1px solid var(--brass);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+}
+
+.settingsPanel h2 { margin-top: 0; }
+.settingsPanel h3 { font-size: 0.95rem; color: var(--brass); margin-bottom: 0.4rem; }
+.settingsPanel section { margin-bottom: 1.25rem; }
+.settingsPanel .hint { font-size: 0.8rem; opacity: 0.7; margin: 0.2rem 0 0.6rem; }
+
+.settingsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.4rem 0;
+}
+
+.checkboxSection { margin-bottom: 0.5rem; }
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.6rem 0;
+  cursor: pointer;
+}
+
+.bigCheckbox {
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: none;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+
+.settingsPanel select {
+  background: var(--felt-dark);
+  border: 1px solid var(--brass);
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+  color: var(--ivory);
+  font: inherit;
+}
+
+.hotkeyButton {
+  min-width: 2.5rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--brass);
+  background: var(--felt-dark);
+  color: var(--ivory);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hotkeyButton.listening {
+  background: var(--brass);
+  color: var(--felt-deep);
+}
+
+#closeSettingsButton {
+  border: 1px solid var(--brass);
+  background: transparent;
+  color: var(--ivory);
+  border-radius: 999px;
+  padding: 0.4rem 1.1rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+#saveDefaultsButton {
+  border: 1px solid var(--brass);
+  background: var(--brass);
+  color: var(--felt-deep);
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 0.4rem 1.1rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* ---- Confirm dialog: replaces window.confirm() with something centered and styled like
+   the rest of the app, instead of a browser-chrome popup. ---- */
+.confirmDialog {
+  width: min(400px, 90vw);
+  text-align: center;
+  font-size: 1.15rem;
+}
+
+.confirmDialog p {
+  margin: 0.5rem 0 1.25rem;
+  line-height: 1.4;
+  white-space: pre-line; /* lets a literal \n in the message string become a real line break */
+}
+
+.confirmActions {
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.confirmActions button {
+  border: 1px solid var(--brass);
+  background: transparent;
+  color: var(--ivory);
+  border-radius: 999px;
+  padding: 0.5rem 1.5rem;
+  font: inherit;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.confirmActions .confirmOk {
+  background: var(--brass);
+  color: var(--felt-deep);
+  font-weight: 700;
+}
+
 @media (max-width: 720px) {
   #board { gap: 0.3rem; padding: 0.5rem; grid-template-columns: repeat(10, minmax(28px, 1fr)); }
   #topBar { padding: 0.5rem; gap: 0.5rem; }
+  #undoButton, #hintButton { width: 88px; height: 88px; bottom: 0.75rem; font-size: 2rem; }
+  #undoButton { right: 0.75rem; }
+  #hintButton { left: 0.75rem; }
 }
