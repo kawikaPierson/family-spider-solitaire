@@ -318,12 +318,23 @@ html, body {
 
 .completedSlot.filled {
   opacity: 1;
+  overflow: visible; /* lets the (deliberately oversized) card art below spill past the slot's own border, covering it entirely */
 }
 
 .completedSlot img {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* Sized a few px past the slot on every side (rather than a transform: scale, which would
+   still get clipped by the slot's own box) so the completed card's own edge replaces the
+   brass border instead of sitting inset from it. */
+.completedSlot.filled img {
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+  margin: -3px;
+  border-radius: 4px;
 }
 
 /* ---- Floating action buttons: Undo (bottom-right) and Hint (bottom-left), both large and
