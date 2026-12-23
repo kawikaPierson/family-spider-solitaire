@@ -347,7 +347,13 @@ async function startNewGame({ skipConfirm = false } = {}) {
   // adjustedSliderValue quietly nudges the target by the player's recent win/loss streak
   // without ever changing the slider's own displayed value.
   const picked = difficultyEnabled ? pickDealForDifficulty(rules.suitCount, adjustedSliderValue(difficultySliderValue)) : null;
-  gameState = picked ? createGame(picked.seed, rules) : createGame(randomSeed(), rules);
+  // Unverified entries carry the real deck-shuffle seed as `seed` (see solvabilityWorker.js).
+  // Verified entries don't - their own `dealSeed` is an unrelated integer (the search's own
+  // branch-order RNG seed, not spiderEngine's shuffle seed); the real shuffle seed for those
+  // only survives inside the certificate itself. Using the wrong one here deals a board that
+  // doesn't match the certificate at all, breaking Show Solution for every verified pick.
+  const pickedSeed = picked?.certificate ? picked.certificate.initialState.seed : picked?.seed;
+  gameState = picked ? createGame(pickedSeed, rules) : createGame(randomSeed(), rules);
   // Only a VERIFIED pick carries a certificate - an unverified one (the hardest end of the
   // slider) was never actually solved, so there's genuinely no known solution to offer for it.
   knownSolution = picked?.certificate ? { winningPath: picked.certificate.moves } : null;

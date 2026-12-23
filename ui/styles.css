@@ -749,18 +749,7 @@ html, body {
 }
 
 .difficultyLabelEasy { color: var(--brass); }
-/* The deep purple reads too close to the felt behind it on its own - a brass outline (four
-   directional text-shadows, since -webkit-text-stroke isn't universally supported) keeps
-   "Hard" legible against any background the same way everything else bronze-rimmed in this
-   UI stays legible against the felt. */
-.difficultyLabelHard {
-  color: var(--difficulty-hard);
-  text-shadow:
-    -1px -1px 0 var(--brass),
-    1px -1px 0 var(--brass),
-    -1px 1px 0 var(--brass),
-    1px 1px 0 var(--brass);
-}
+.difficultyLabelHard { color: var(--brass); }
 
 .difficultySliderControls {
   gap: 0.1rem;
@@ -789,13 +778,13 @@ html, body {
 .difficultySliderControls input[type='range']::-webkit-slider-runnable-track {
   height: 0.5rem;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--felt-dark) var(--fill-percent), var(--felt-dark) 100%);
+  background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--settings-line, var(--felt-dark)) var(--fill-percent), var(--settings-line, var(--felt-dark)) 100%);
 }
 
 .difficultySliderControls input[type='range']::-moz-range-track {
   height: 0.5rem;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--felt-dark) var(--fill-percent), var(--felt-dark) 100%);
+  background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--settings-line, var(--felt-dark)) var(--fill-percent), var(--settings-line, var(--felt-dark)) 100%);
 }
 
 /* A neutral ivory thumb (rather than color-matching the gradient) stays legible at any
@@ -981,4 +970,242 @@ html, body {
   background: var(--brass);
   color: var(--felt-deep);
   font-weight: 700;
+}
+
+
+/* ---- Settings UI refinement (scoped to the settings dialog only) ----
+   The game board, confirmation dialogs and original purple difficulty slider are untouched. */
+#settingsPanel {
+  --settings-surface: #132631;
+  --settings-control: #1d3644;
+  --settings-control-hover: #284653;
+  --settings-line: #3d515a;
+  --settings-muted: #b9c4c7;
+  --settings-control-width: clamp(8.25rem, 49%, 12rem);
+  width: min(440px, 94vw);
+  max-height: 90vh;
+  max-height: 90dvh;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--settings-surface);
+  color: var(--ivory);
+  border-color: #8f794f;
+  border-radius: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: #65757b var(--settings-surface);
+  box-shadow: 0 16px 50px rgba(0,0,0,.38);
+  scroll-padding-top: 68px;
+}
+#settingsPanel::-webkit-scrollbar { width: 7px; }
+#settingsPanel::-webkit-scrollbar-track { background: var(--settings-surface); }
+#settingsPanel::-webkit-scrollbar-thumb { background: #65757b; border-radius: 6px; }
+
+#settingsPanel .settingsHeader {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem 1.25rem;
+  background: var(--settings-surface);
+  border-bottom: 1px solid var(--settings-line);
+}
+#settingsPanel .settingsHeader h2 { font-size: 1.35rem; line-height: 1.2; margin: 0; }
+#settingsPanel #closeSettingsButton {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--settings-line);
+  border-radius: 9px;
+  background: var(--settings-control);
+  color: var(--ivory);
+}
+#settingsPanel #closeSettingsButton svg { width: 22px; height: 22px; }
+#settingsPanel .settingsBody { padding: .9rem 1.25rem 1rem; }
+#settingsPanel .settingsBody > section {
+  margin: 0 0 1rem;
+  padding: 0 0 .9rem;
+  border-bottom: 1px solid var(--settings-line);
+}
+#settingsPanel .settingsBody > section:last-child { margin: 0; padding: 0; border: 0; }
+#settingsPanel h3 {
+  margin: 0 0 .45rem;
+  font-size: .86rem;
+  font-weight: 700;
+  letter-spacing: .025em;
+  color: var(--brass);
+}
+#settingsPanel h4 { margin: .7rem 0 .3rem; font-size: .81rem; font-weight: 600; color: var(--settings-muted); }
+#settingsPanel .hint {
+  font-size: .79rem;
+  opacity: 1;
+  color: var(--settings-muted);
+  margin: .45rem 0 0;
+  line-height: 1.35;
+}
+#settingsPanel .settingsRow:not(.difficultySliderControls),
+#settingsPanel .checkboxRow {
+  min-height: 43px;
+  gap: .75rem;
+  margin: .12rem 0;
+  line-height: 1.35;
+}
+#settingsPanel .settingsRow:not(.difficultySliderControls) > select,
+#settingsPanel .settingsSegments {
+  flex: 0 0 var(--settings-control-width);
+  width: var(--settings-control-width);
+  min-width: 0;
+}
+#settingsPanel select, #settingsPanel .hotkeyButton {
+  min-height: 40px;
+  padding: .4rem .6rem;
+  border: 1px solid #70818a;
+  border-radius: 7px;
+  background: var(--settings-control);
+  color: var(--ivory);
+  font: inherit;
+  color-scheme: dark;
+}
+#settingsPanel select { text-overflow: ellipsis; }
+#settingsPanel .hotkeyButton {
+  min-width: 5.25rem;
+  max-width: 55%;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+#settingsPanel .hotkeyButton[data-display-key]:not([data-display-key=""])::before {
+  content: attr(data-display-key);
+}
+#settingsPanel .hotkeyButton.listening { background: var(--brass); color: #152129; border-color: var(--brass); }
+
+/* Compact switches retain the semantic native checkbox and the original ID. */
+#settingsPanel .checkboxRow { justify-content: space-between; }
+#settingsPanel .bigCheckbox {
+  -webkit-appearance: none;
+  appearance: none;
+  order: 1;
+  position: relative;
+  display: inline-block;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 25px;
+  margin: 0;
+  border: 1px solid #738791;
+  border-radius: 999px;
+  background: radial-gradient(circle, #c1cbd0 0 8px, transparent 8.5px) left 3px center / 18px 18px no-repeat, #304653;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+#settingsPanel .bigCheckbox:checked {
+  border-color: var(--brass);
+  background: radial-gradient(circle, #192c35 0 8px, transparent 8.5px) right 3px center / 18px 18px no-repeat, var(--brass);
+}
+#settingsPanel .bigCheckbox:disabled { opacity: .5; cursor: not-allowed; }
+#settingsPanel .settingDescription {
+  display: block;
+  font-size: .76rem;
+  line-height: 1.25;
+  color: var(--settings-muted);
+  margin-top: 2px;
+}
+#settingsPanel .settingsSegments {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #70818a;
+  border-radius: 8px;
+  background: #10202a;
+}
+#settingsPanel .settingsSegments button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 38px;
+  padding: .25rem .18rem;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ivory);
+  font: inherit;
+  font-size: .85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+#settingsPanel .settingsSegments button[aria-pressed="true"] {
+  background: var(--brass);
+  color: #17262c;
+}
+#settingsPanel .settingsSegments button:disabled { opacity: .5; cursor: not-allowed; }
+#settingsPanel .layoutSegments button { display: grid; justify-items: center; align-content: center; gap: .12rem; font-size: .71rem; min-height: 44px; }
+#settingsPanel .layoutSegments svg { width: 32px; height: 21px; }
+#settingsPanel .portraitFallback { gap: .4rem; min-height: 0; }
+#settingsPanel .settingsDefaults { padding-bottom: .8rem; }
+#settingsPanel #saveDefaultsButton,
+#settingsPanel #installButton,
+#settingsPanel #checkForUpdatesButton,
+#settingsPanel #updateNowButton {
+  min-height: 42px;
+  padding: .45rem .75rem;
+  border-radius: 8px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+#settingsPanel #saveDefaultsButton { width: 100%; color: #18262c; }
+#settingsPanel #installButton,
+#settingsPanel #checkForUpdatesButton {
+  background: var(--settings-control);
+  border-color: #70818a;
+  color: var(--ivory);
+}
+#settingsPanel #updateNowButton { flex: 0 0 auto; color: #18262c; }
+#settingsPanel #updateAvailableRow {
+  padding: .55rem .65rem;
+  margin: .4rem 0 .6rem;
+  background: var(--settings-control);
+  border: 1px solid var(--brass);
+  border-radius: 8px;
+  font-size: .9rem;
+}
+#settingsPanel .settingsDetails { margin-top: .7rem; }
+#settingsPanel .settingsDetails summary {
+  padding: .6rem .15rem;
+  color: var(--settings-muted);
+  font-size: .9rem;
+  cursor: pointer;
+  min-height: 40px;
+}
+#settingsPanel .settingsDetails[open] summary { color: var(--ivory); }
+#settingsPanel .settingsDetailsBody {
+  border-top: 1px solid var(--settings-line);
+  padding: .65rem .15rem .2rem;
+}
+#settingsPanel #offlineStatusText { margin: 0 0 .45rem; color: var(--settings-muted); opacity: 1; }
+#settingsPanel .buildVersionText { margin: .3rem 0 .6rem; opacity: 1; color: var(--settings-muted); overflow-wrap: anywhere; }
+#settingsPanel :is(button, select, input, summary):focus-visible {
+  outline: 2px solid #f2d28f;
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  #settingsPanel :is(#closeSettingsButton, #installButton, #checkForUpdatesButton, .hotkeyButton):hover {
+    background: var(--settings-control-hover);
+  }
+  #settingsPanel .settingsSegments button:not([aria-pressed="true"]):hover {
+    background: var(--settings-control-hover);
+  }
+}
+@media (max-width: 360px) {
+  #settingsPanel { --settings-control-width: 48%; }
+  #settingsPanel .settingsHeader { padding-inline: .85rem; }
+  #settingsPanel .settingsBody { padding-inline: .85rem; }
+  #settingsPanel .settingsRow:not(.difficultySliderControls), #settingsPanel .checkboxRow { gap: .5rem; }
+}
+@media (forced-colors: active) {
+  #settingsPanel .bigCheckbox { appearance: auto; background: none; width: 25px; flex-basis: 25px; }
+  #settingsPanel .settingsSegments button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
 }

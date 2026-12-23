@@ -82,26 +82,39 @@
     </button>
   </div>
 
-  <div id="settingsPanel" class="settingsPanel" hidden>
-    <h2>Settings</h2>
+  <div id="settingsPanel" class="settingsPanel" hidden role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <header class="settingsHeader">
+      <h2 id="settingsTitle">Settings</h2>
+      <button id="closeSettingsButton" type="button" aria-label="Close settings" title="Close settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6L18 18M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </header>
 
-    <section>
-      <h3>Gameplay</h3>
-      <label class="settingsRow">Suits
-        <select id="suitCountSelect">
-          <option value="1">1</option>
-          <option value="2">2</option>
-          <option value="4">4</option>
-        </select>
-      </label>
-      <label class="checkboxRow">
-        <input type="checkbox" id="allowEmptyDealCheckbox" class="bigCheckbox">
-        Allow dealing onto an empty column
-      </label>
-      <label class="checkboxRow">
-        <input type="checkbox" id="difficultyEnabledCheckbox" class="bigCheckbox">
-        Choose difficulty
-      </label>
+    <div class="settingsBody">
+      <section>
+        <h3>Gameplay</h3>
+        <div class="settingsRow">
+          <span id="suitCountLabel">Suits</span>
+          <!-- The original select remains the source of truth for main.js. -->
+          <select id="suitCountSelect" aria-labelledby="suitCountLabel">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+          </select>
+          <div class="settingsSegments" data-setting-target="suitCountSelect" role="group" aria-labelledby="suitCountLabel" hidden>
+            <button type="button" data-value="1" aria-pressed="false">1</button>
+            <button type="button" data-value="2" aria-pressed="false">2</button>
+            <button type="button" data-value="4" aria-pressed="false">4</button>
+          </div>
+        </div>
+        <label class="checkboxRow">
+          <input type="checkbox" id="allowEmptyDealCheckbox" class="bigCheckbox">
+          Allow dealing onto an empty column
+        </label>
+        <label class="checkboxRow">
+          <input type="checkbox" id="difficultyEnabledCheckbox" class="bigCheckbox" autocomplete="off" aria-describedby="difficultyModeHint">
+          <span>Choose difficulty <small id="difficultyModeHint" class="settingDescription">Off: random shuffle</small></span>
+        </label>
       <div class="difficultySliderSection" id="difficultySliderRow" hidden>
         <div class="difficultyLabels"><span class="difficultyLabelEasy">Easy</span><span class="difficultyLabelHard">Hard</span></div>
         <div class="settingsRow difficultySliderControls">
@@ -109,14 +122,14 @@
                than a full arrow glyph would, and the drop-shadow pair in styles.css gives it a
                slightly beveled, raised look rather than a flat shape. -->
           <button id="difficultyDecreaseButton" class="difficultyNudge" type="button" aria-label="Easier"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><polygon points="12,2 4,8 12,14" fill="currentColor"/></svg></button>
-          <input type="range" id="difficultySlider" min="0" max="100" step="5" value="50" aria-label="Difficulty">
+          <input type="range" id="difficultySlider" min="0" max="100" step="5" value="50" aria-label="Difficulty" autocomplete="off">
           <button id="difficultyIncreaseButton" class="difficultyNudge" type="button" aria-label="Harder"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><polygon points="4,2 12,8 4,14" fill="currentColor"/></svg></button>
         </div>
       </div>
-    </section>
+      </section>
 
-    <section>
-      <h3>Appearance</h3>
+      <section>
+        <h3>Appearance</h3>
       <label class="settingsRow">Background
         <select id="backgroundSelect">
           <option value="green-felt">Green Felt</option>
@@ -128,75 +141,92 @@
           <option value="dark-walnut">Dark Walnut</option>
         </select>
       </label>
-      <label class="settingsRow">Card styles
-        <select id="faceDeckSelect"></select>
-      </label>
-      <label class="settingsRow">Card backs
-        <select id="backSelect"></select>
-      </label>
-      <label class="settingsRow">Handedness
-        <select id="handednessSelect">
-          <option value="right">Right-handed</option>
-          <option value="left">Left-handed</option>
-        </select>
-      </label>
-    </section>
+        <label class="settingsRow">Card style
+          <select id="faceDeckSelect"></select>
+        </label>
+        <label class="settingsRow">Card back
+          <select id="backSelect"></select>
+        </label>
+      </section>
 
-    <section id="hotkeysSection">
-      <h3>Hotkeys</h3>
-      <div class="settingsRow">
-        Undo
-        <button id="undoHotkeyButton" class="hotkeyButton">U</button>
-      </div>
-      <div class="settingsRow">
-        Hint
-        <button id="hintHotkeyButton" class="hotkeyButton">H</button>
-      </div>
-      <p class="hint">Click a key, then press the key you want it bound to.</p>
-    </section>
+      <section>
+        <h3>Controls</h3>
+        <div class="settingsRow">
+          <span id="handednessLabel">Handedness</span>
+          <select id="handednessSelect" aria-labelledby="handednessLabel">
+            <option value="right">Right-handed</option>
+            <option value="left">Left-handed</option>
+          </select>
+          <div class="settingsSegments" data-setting-target="handednessSelect" role="group" aria-labelledby="handednessLabel" hidden>
+            <button type="button" data-value="left" aria-pressed="false">Left</button>
+            <button type="button" data-value="right" aria-pressed="false">Right</button>
+          </div>
+        </div>
+        <div id="hotkeysSection" class="settingsHotkeys">
+          <h4>Keyboard shortcuts</h4>
+          <div class="settingsRow">
+            Undo
+            <button id="undoHotkeyButton" class="hotkeyButton" type="button">U</button>
+          </div>
+          <div class="settingsRow">
+            Hint
+            <button id="hintHotkeyButton" class="hotkeyButton" type="button">H</button>
+          </div>
+          <p class="hint">Select a shortcut, then press the key you want to assign.</p>
+        </div>
+      </section>
 
-    <section class="checkboxSection">
-      <h3>Options</h3>
-      <label class="checkboxRow">
-        <input type="checkbox" id="showTimerCheckbox" class="bigCheckbox">
-        Show timer
-      </label>
-      <label class="checkboxRow">
-        <input type="checkbox" id="portraitSingleRowCheckbox" class="bigCheckbox">
-        In portrait mode, only use one row
-      </label>
-      <label class="checkboxRow">
-        <input type="checkbox" id="reducedMotionCheckbox" class="bigCheckbox">
-        Reduce motion (turn off animations)
-      </label>
-    </section>
+      <section class="checkboxSection">
+        <h3>Display</h3>
+        <div class="settingsRow portraitLayoutRow">
+          <span id="portraitLayoutLabel">Portrait layout</span>
+          <label class="checkboxRow portraitFallback">
+            <input type="checkbox" id="portraitSingleRowCheckbox" class="bigCheckbox">
+            Single row
+          </label>
+          <div class="settingsSegments layoutSegments" data-setting-target="portraitSingleRowCheckbox" role="group" aria-labelledby="portraitLayoutLabel" hidden>
+            <button type="button" data-value="false" aria-pressed="false" aria-label="Two rows">
+              <svg viewBox="0 0 34 21" aria-hidden="true" focusable="false"><g fill="currentColor"><rect x="1" y="1" width="5" height="8" rx="1"/><rect x="8" y="1" width="5" height="8" rx="1"/><rect x="15" y="1" width="5" height="8" rx="1"/><rect x="22" y="1" width="5" height="8" rx="1"/><rect x="29" y="1" width="4" height="8" rx="1"/><rect x="1" y="12" width="5" height="8" rx="1"/><rect x="8" y="12" width="5" height="8" rx="1"/><rect x="15" y="12" width="5" height="8" rx="1"/><rect x="22" y="12" width="5" height="8" rx="1"/><rect x="29" y="12" width="4" height="8" rx="1"/></g></svg>
+              Two rows
+            </button>
+            <button type="button" data-value="true" aria-pressed="false" aria-label="Single row">
+              <svg viewBox="0 0 34 21" aria-hidden="true" focusable="false"><g fill="currentColor"><rect x="1.0" y="6" width="2.7" height="8" rx=".6"/><rect x="4.3" y="6" width="2.7" height="8" rx=".6"/><rect x="7.6" y="6" width="2.7" height="8" rx=".6"/><rect x="10.9" y="6" width="2.7" height="8" rx=".6"/><rect x="14.2" y="6" width="2.7" height="8" rx=".6"/><rect x="17.5" y="6" width="2.7" height="8" rx=".6"/><rect x="20.8" y="6" width="2.7" height="8" rx=".6"/><rect x="24.1" y="6" width="2.7" height="8" rx=".6"/><rect x="27.4" y="6" width="2.7" height="8" rx=".6"/><rect x="30.7" y="6" width="2.7" height="8" rx=".6"/></g></svg>
+              Single row
+            </button>
+          </div>
+        </div>
+        <label class="checkboxRow">
+          <input type="checkbox" id="showTimerCheckbox" class="bigCheckbox">
+          Show timer
+        </label>
+        <label class="checkboxRow">
+          <input type="checkbox" id="reducedMotionCheckbox" class="bigCheckbox">
+          Reduce motion
+        </label>
+      </section>
 
-    <section>
-      <button id="saveDefaultsButton">Save as Default</button>
-    </section>
+      <section class="settingsDefaults">
+        <button id="saveDefaultsButton" type="button">Save as Default</button>
+      </section>
 
-    <section>
-      <h3>Install &amp; Offline</h3>
-      <div class="settingsRow">
-        <span id="offlineStatusText">Checking offline readiness…</span>
-      </div>
-      <div class="settingsRow">
-        <span id="buildVersionText" class="buildVersionText"></span>
-      </div>
-      <!-- Only shown while the app currently believes it's up to date - once an update is
-           actually found, the row below (with its own Update Now button) takes over, rather
-           than showing both at once. -->
-      <div class="settingsRow">
-        <button id="checkForUpdatesButton" hidden>Check for Updates</button>
-      </div>
-      <div class="settingsRow" id="updateAvailableRow" hidden>
-        <span>An update has downloaded.</span>
-        <button id="updateNowButton">Update Now</button>
-      </div>
-      <button id="installButton">Install App</button>
-    </section>
-
-    <button id="closeSettingsButton">Close</button>
+      <section class="settingsApp">
+        <h3>App</h3>
+        <!-- Available updates remain visible even while the technical details are collapsed. -->
+        <div class="settingsRow" id="updateAvailableRow" hidden>
+          <span>An update has downloaded.</span>
+          <button id="updateNowButton" type="button">Update Now</button>
+        </div>
+        <button id="installButton" type="button">Install App</button>
+        <details class="settingsDetails">
+          <summary>About &amp; updates</summary>
+          <div class="settingsDetailsBody">
+            <p id="offlineStatusText">Checking offline readiness…</p>
+            <p id="buildVersionText" class="buildVersionText"></p>
+            <button id="checkForUpdatesButton" type="button" hidden>Check for Updates</button>
+          </div>
+        </details>
+      </section>
+    </div>
   </div>
   <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>
 
@@ -236,6 +266,107 @@
   <!-- Plain (non-module) script, same file the service worker loads via importScripts() -
        gives the page the same PRECACHE_URLS/PRECACHE_VERSION so it can check real offline
        readiness (see refreshOfflineStatus in main.js) without guessing or duplicating it. -->
+
+  <!-- Settings UI adapter. The hidden native controls are still the source of truth
+       for the existing main.js. A click changes that control and dispatches its usual
+       change event, so the game's own save/apply logic remains in charge. -->
+  <script>
+    (() => {
+      const panel = document.getElementById('settingsPanel');
+      const opener = document.getElementById('settingsButton');
+      const close = document.getElementById('closeSettingsButton');
+      const groups = [...panel.querySelectorAll('[data-setting-target]')];
+
+      function refreshSegments() {
+        for (const group of groups) {
+          const control = document.getElementById(group.dataset.settingTarget);
+          const value = control.type === 'checkbox' ? String(control.checked) : control.value;
+          for (const button of group.querySelectorAll('[data-value]')) {
+            button.setAttribute('aria-pressed', String(button.dataset.value === value));
+            button.disabled = control.disabled;
+          }
+        }
+      }
+
+      for (const group of groups) {
+        const control = document.getElementById(group.dataset.settingTarget);
+        group.addEventListener('click', (event) => {
+          const button = event.target.closest('button[data-value]');
+          if (!button || control.disabled) return;
+          const value = button.dataset.value;
+          if (control.type === 'checkbox') {
+            if (control.checked === (value === 'true')) return;
+            control.checked = value === 'true';
+          } else {
+            if (control.value === value) return;
+            control.value = value;
+          }
+          control.dispatchEvent(new Event('input', { bubbles: true }));
+          control.dispatchEvent(new Event('change', { bubbles: true }));
+          refreshSegments();
+        });
+        control.addEventListener('change', refreshSegments);
+        // Wait until the adapter is installed before concealing the native control.
+        // If JS is disabled, the normal select/checkbox instead remains visible.
+        (control.closest('.portraitFallback') || control).hidden = true;
+        group.hidden = false;
+      }
+      refreshSegments();
+
+      // A literal space character is a valid keyboard binding but would otherwise
+      // appear as an empty button. Preserve the actual text for main.js.
+      for (const id of ['undoHotkeyButton', 'hintHotkeyButton']) {
+        const button = document.getElementById(id);
+        const action = id.startsWith('undo') ? 'Undo' : 'Hint';
+        const refreshKeyLabel = () => {
+          const raw = button.textContent;
+          const label = raw === ' ' ? 'Space' : raw.trim() ? raw.trim() : 'Not set';
+          button.dataset.displayKey = raw.trim() ? '' : label;
+          button.setAttribute('aria-label', action + ' shortcut: ' + label);
+        };
+        new MutationObserver(refreshKeyLabel).observe(button, { childList: true, characterData: true, subtree: true });
+        refreshKeyLabel();
+      }
+
+      // Main.js continues to open/close the panel and handle backdrop clicks.
+      // Resync on open, after main.js may have restored saved values.
+      const otherModalVisible = () => ['installInfoDialog', 'confirmDialog']
+        .some(id => { const dialog = document.getElementById(id); return dialog && !dialog.hidden; });
+      new MutationObserver(() => {
+        opener.setAttribute('aria-expanded', String(!panel.hidden));
+        if (!panel.hidden) {
+          refreshSegments();
+          close.focus({ preventScroll: true });
+        } else if (!otherModalVisible()) {
+          opener.focus({ preventScroll: true });
+        }
+      }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+
+      // Escape closes the settings without stealing Escape from shortcut rebinding
+      // or any subsequent confirmation/install dialog.
+      window.addEventListener('keydown', (event) => {
+        if (panel.hidden || otherModalVisible()) return;
+        if (event.key === 'Escape' && !panel.querySelector('.hotkeyButton.listening')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          close.click();
+        } else if (event.key === 'Tab') {
+          const focusable = [...panel.querySelectorAll('button, input, select, summary, [tabindex="0"]')]
+            .filter(el => !el.disabled && !el.hidden && el.getClientRects().length > 0);
+          if (!focusable.length) return;
+          const first = focusable[0], last = focusable[focusable.length - 1];
+          if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      }, true);
+    })();
+  </script>
+
   <script src="sw-precache-manifest.js"></script>
   <script type="module" src="ui/main.js"></script>
 </body>
