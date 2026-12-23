@@ -413,7 +413,9 @@ html, body {
 
 /* ---- Floating action buttons: Undo (bottom-right) and Hint (bottom-left), both large and
    isolated from New Game/Restart/Settings since those two get used constantly while the
-   toolbar buttons are rare - deliberately far apart to avoid mis-taps between them. ---- */
+   toolbar buttons are rare - deliberately far apart to avoid mis-taps between them. Hidden
+   outright (not merely covered) while a Show Solution replay is up - see .solutionTransport
+   below, which takes over the bottom-center instead of either of their slots. ---- */
 #undoButton,
 #hintButton {
   position: fixed;
@@ -505,6 +507,135 @@ html, body {
   box-shadow: none;
 }
 
+/* ---- Show Solution transport: one cluster, bottom-center, replacing Undo/Hint entirely
+   while a replay is up (see showSolutionTransport/hideSolutionTransport in main.js) rather
+   than occupying their old far-apart slots - Back/Next sit directly beside Play/Pause, not
+   at the screen edges, since all three are read together as one control. ---- */
+.solutionTransport {
+  position: fixed;
+  bottom: clamp(0.5rem, 2vh, 1.25rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: clamp(0.4rem, 2.5vw, 1.25rem);
+}
+
+/* Play/Pause keeps the exact same solid-circle chrome Undo/Hint always had - still the one
+   prominent, primary action here. */
+#solutionPlayPauseButton {
+  /* relative, not static - each button's own .solutionSectionHint child (see below) anchors
+     to IT specifically, not to .solutionTransport or some other ancestor. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  width: clamp(56px, min(16vw, 20vh), 112px);
+  height: clamp(56px, min(16vw, 20vh), 112px);
+  border-radius: 22%;
+  border: none;
+  background: var(--brass);
+  color: var(--felt-deep);
+  font: inherit;
+  font-weight: 700;
+  font-size: clamp(2rem, min(9vw, 11vh), 3.9rem);
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+}
+
+#solutionPlayPauseButton .label {
+  font-size: 0.32em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+#solutionPlayPauseButton .icon { font-size: 1.2em; }
+#solutionPlayPauseButton .icon svg { width: 1em; height: 1em; display: block; }
+
+/* Back/Next are deliberately NOT styled like a button at all - no circle, no background -
+   just a bronze triangle and word sitting on the felt (now with a white halo on both, see
+   below, purely for legibility over whatever's underneath - a face card's own art can
+   otherwise swallow the bronze). The point is for them to read as "step one at a time"
+   controls clearly subordinate to Play, not as three equal peers. */
+.solutionStepButton {
+  position: relative; /* anchors this button's own .solutionSectionHint child - see #solutionPlayPauseButton */
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  color: var(--brass);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  width: clamp(40px, 10vw, 72px);
+}
+
+.solutionStepButton .icon svg {
+  width: clamp(1.4rem, 5vw, 2.1rem);
+  height: clamp(1.4rem, 5vw, 2.1rem);
+  display: block;
+  /* A white halo (doubled for a visible, even ring rather than a faint single pass) so the
+     bronze triangle still reads clearly sitting over a light-colored card underneath it. */
+  filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 2px #fff);
+}
+
+.solutionStepButton .label {
+  font-size: clamp(0.65rem, 2.2vw, 0.85rem);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  /* Same legibility fix as the icon above, via a four-direction white outline (text-shadow
+     has no outline property of its own) - same technique as .difficultyLabelHard's brass
+     outline elsewhere in this file, just white here since it's sitting over card art, not felt. */
+  text-shadow:
+    -1px -1px 0 #fff,
+    1px -1px 0 #fff,
+    -1px 1px 0 #fff,
+    1px 1px 0 #fff;
+}
+
+.solutionStepButton:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Each transport button's own little preview bubble, directly above it (see
+   updateSolutionTransportUI in main.js) - the short strategic caption
+   (engine/strategicGroups.js, e.g. "Build Runs"/"Untangle Suits") for what pressing THAT
+   specific button would show. Never participates in layout (pointer-events:none,
+   position:absolute) so it can't make the buttons themselves shift around as its
+   text/visibility changes. */
+.solutionSectionHint {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 0.5rem;
+  padding: 0.3rem 0.6rem;
+  background: var(--felt-deep);
+  border: 1px solid var(--brass);
+  border-radius: 999px;
+  color: #fff;
+  /* Same size as .solutionStepButton .label (Back/Next) - that text is all-caps, this one is
+     sentence case, but matching font-size still matches the two at their shared reference
+     point: the capital letter's own height, which tracks font-size regardless of case. */
+  font-size: clamp(0.65rem, 2.2vw, 0.85rem);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
 /* Reduced-motion fallback for hints: flash instead of animating travel. */
 .hintFlash {
   outline: 3px solid var(--brass);
@@ -527,10 +658,11 @@ html, body {
 .noMoveFlash { outline: 3px solid var(--brass); outline-offset: 2px; }
 
 /* "Armed" feedback for the first of two clicks/taps createArmedAction requires (see
-   main.js) - a stray tap near a dialog's backdrop shouldn't dismiss it on the spot, but
-   should still visibly register SOMETHING happened. Deliberately a quiet dim-pulse rather
-   than the shake above - this wasn't invalid, it's just not confirmed yet. Reduced motion
-   falls back to the same brass outline-flash used above, rather than no feedback at all. */
+   main.js) - a stray tap near a dialog's backdrop, or on the board mid solution-replay,
+   shouldn't dismiss/cancel on the spot, but should still visibly register SOMETHING happened.
+   Deliberately a quiet dim-pulse rather than the shake above - this wasn't invalid, it's just
+   not confirmed yet. Reduced motion falls back to the same brass outline-flash used above,
+   rather than no feedback at all. */
 @keyframes armPulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
@@ -822,6 +954,7 @@ html, body {
   display: flex;
   justify-content: center;
   gap: 0.75rem;
+  flex-wrap: wrap; /* the optional third ("Show Solution") button can otherwise overflow a narrow phone */
 }
 
 .confirmActions button {

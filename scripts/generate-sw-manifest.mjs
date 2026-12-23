@@ -49,6 +49,7 @@ const shell = [
   'engine/difficultyCache.js',
   'engine/difficultyDealCache.js',
   'engine/progressCheck.js',
+  'engine/strategicGroups.js',
   'assets/cardArt/faceDeckRegistry.js',
   'assets/cardArt/backRegistry.js',
   'assets/cardArt/cardBack.js',
@@ -80,8 +81,9 @@ for (const back of CARD_BACKS) {
   if (url) urls.add(url);
 }
 
-// Every sound effect the game can play.
-Object.values(SOUND_PATHS).forEach((u) => urls.add(u));
+// Every sound effect the game can play - flattened since a couple of entries are pools of
+// several files (see ui/sound.js) rather than a single path.
+Object.values(SOUND_PATHS).flat().forEach((u) => urls.add(u));
 
 const sorted = [...urls].sort();
 

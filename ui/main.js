@@ -4,9 +4,9 @@
 // history, drag state, hotkeys - lives here, not in the engine.
 import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart, GAME_STATE_VERSION, CARDS_PER_SUIT } from '../engine/spiderEngine.js';
 import { FACE_DECKS, cardArtPath } from '../assets/cardArt/faceDeckRegistry.js';
-import { CARD_BACKS, backArtPath } from '../assets/cardArt/backRegistry.js';
+import { CARD_BACKS, backArtPath, randomizableBacks } from '../assets/cardArt/backRegistry.js';
 import { buildCardBackSvg } from '../assets/cardArt/cardBack.js';
-import { playSound } from './sound.js';
+import { playSound, playRandomSound } from './sound.js';
 import {
   pickDealForDifficulty,
   ensureReplenishing,
@@ -15,6 +15,7 @@ import {
   adjustedSliderValue,
 } from './solvableDealManager.js';
 import { hasProductiveMoveAvailable } from '../engine/progressCheck.js';
+import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js';
 
 // Was 6px - too easy for incidental finger/mouse wobble during an intended tap to get
 // misclassified as a drag, which then resolves its destination purely by screen geometry
@@ -42,6 +43,14 @@ let hotkeys = { undo: 'u', hint: 'h' };
 // solvableDealManager.js.
 let difficultyEnabled = false;
 let difficultySliderValue = 50;
+// A real winning path for the CURRENT deal, when it's known - only ever set when the deal
+// came from the difficulty pools' VERIFIED side (see startNewGame); a deal drawn from the
+// unverified side (the hardest end of the slider - see solvableDealManager.js) has no
+// certificate and so no solution to show. { winningPath } or null. Cleared on a New Game to
+// a different deal; preserved across Restart (same seed) and a page reload (see
+// persistGameSession/loadSavedGameSession) - the path stays valid for as long as the deal
+// itself (seed + rules) does. See maybeOfferNewDeal/playKnownSolution.
+let knownSolution = null;
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
 // current game immediately rather than waiting for the next new game.
 let appearance = {
@@ -73,6 +82,13 @@ const dealLabelEl = document.getElementById('dealLabel');
 const statusEl = document.getElementById('status');
 const undoButton = document.getElementById('undoButton');
 const hintButton = document.getElementById('hintButton');
+const solutionTransportEl = document.getElementById('solutionTransport');
+const solutionBackButton = document.getElementById('solutionBackButton');
+const solutionPlayPauseButton = document.getElementById('solutionPlayPauseButton');
+const solutionForwardButton = document.getElementById('solutionForwardButton');
+const solutionPlayIcon = solutionPlayPauseButton.querySelector('.solutionPlayIcon');
+const solutionPauseIcon = solutionPlayPauseButton.querySelector('.solutionPauseIcon');
+const solutionForwardHintEl = document.getElementById('solutionForwardHint');
 const completedRowEl = document.getElementById('completedRow');
 const settingsButton = document.getElementById('settingsButton');
 const settingsPanelEl = document.getElementById('settingsPanel');
@@ -101,6 +117,7 @@ const confirmBackdropEl = document.getElementById('confirmBackdrop');
 const confirmMessageEl = document.getElementById('confirmMessage');
 const confirmOkButton = document.getElementById('confirmOkButton');
 const confirmCancelButton = document.getElementById('confirmCancelButton');
+const confirmThirdButton = document.getElementById('confirmThirdButton');
 const saveDefaultsButton = document.getElementById('saveDefaultsButton');
 const offlineStatusText = document.getElementById('offlineStatusText');
 const buildVersionText = document.getElementById('buildVersionText');
@@ -115,35 +132,39 @@ const installInfoCloseButton = document.getElementById('installInfoCloseButton')
 // ---- A centered, in-page confirm dialog standing in for window.confirm(), which shows as
 // a separate browser-chrome popup rather than anything styled like the rest of the app. ----
 
-// Resolves to 'confirm' (OK), 'cancel' (the Cancel button - an explicit "no"), or 'dismiss'
-// (the backdrop - the user just tapped away rather than actually answering). Most callers
-// only care about confirm-vs-not and can treat cancel/dismiss the same; maybeOfferNewDeal is
-// the one place the distinction matters, since only an explicit "no" should stop it from
-// asking again later.
+// Resolves to 'confirm' (OK), 'cancel' (the Cancel button - an explicit "no"), 'third' (the
+// optional extra button - see showThirdButton), or 'dismiss' (the backdrop - the user just
+// tapped away rather than actually answering). Most callers only care about confirm-vs-not
+// and can treat cancel/dismiss the same; maybeOfferNewDeal is the one place the distinction
+// matters, since only an explicit "no" should stop it from asking again later.
 // The backdrop dismiss is guarded by createArmedAction (see flashNoMove's neighborhood below)
 // rather than firing on the very first click - a hurried tap near the dialog's edge is easy
 // to land there by accident, and losing in-progress state to that is worse than a tap doing
 // nothing the first time.
-function showConfirm(message) {
+function showConfirm(message, { showThirdButton = false } = {}) {
   return new Promise((resolve) => {
     confirmMessageEl.textContent = message;
     confirmDialogEl.hidden = false;
     confirmBackdropEl.hidden = false;
+    confirmThirdButton.hidden = !showThirdButton;
 
     function settle(result) {
       confirmDialogEl.hidden = true;
       confirmBackdropEl.hidden = true;
       confirmOkButton.removeEventListener('click', onOk);
       confirmCancelButton.removeEventListener('click', onCancel);
+      confirmThirdButton.removeEventListener('click', onThird);
       confirmBackdropEl.removeEventListener('click', onBackdropClick);
       resolve(result);
     }
     function onOk() { settle('confirm'); }
     function onCancel() { settle('cancel'); }
+    function onThird() { settle('third'); }
     const onBackdropClick = createArmedAction(() => flashArmPulse(confirmDialogEl), () => settle('dismiss'));
 
     confirmOkButton.addEventListener('click', onOk);
     confirmCancelButton.addEventListener('click', onCancel);
+    if (showThirdButton) confirmThirdButton.addEventListener('click', onThird);
     confirmBackdropEl.addEventListener('click', onBackdropClick);
   });
 }
@@ -202,7 +223,7 @@ const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
 
 function persistGameSession() {
   try {
-    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history, elapsedSeconds }));
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history, elapsedSeconds, knownSolution }));
   } catch {
     // Same silent-fail reasoning as loadSavedDefaults above - resuming next time just won't
     // be possible.
@@ -220,6 +241,9 @@ function loadSavedGameSession() {
     if (!saved || !Array.isArray(saved.gameState?.columns) || !Array.isArray(saved.gameState?.stock)) return null;
     if (saved.gameState.version !== GAME_STATE_VERSION) return null;
     if (!Array.isArray(saved.history)) return null;
+    // Lenient, unlike the checks above - a malformed/missing knownSolution just means no
+    // solution to show if the player gets stuck, not a reason to discard the whole session.
+    if (!Array.isArray(saved.knownSolution?.winningPath)) saved.knownSolution = null;
     return saved;
   } catch {
     return null;
@@ -306,6 +330,7 @@ function nudgeDifficultySlider(direction) {
 // `skipConfirm` lets maybeOfferNewDeal start a fresh deal without asking "are you sure" twice -
 // it's already the answer to a more specific question ("new deal, since you're stuck?").
 async function startNewGame({ skipConfirm = false } = {}) {
+  cancelSolutionReplay();
   flushPendingRunCompletion();
   const hasUnfinishedProgress = gameState && !isWon(gameState) && history.length > 0;
   if (hasUnfinishedProgress && !skipConfirm) {
@@ -325,6 +350,9 @@ async function startNewGame({ skipConfirm = false } = {}) {
   // without ever changing the slider's own displayed value.
   const picked = difficultyEnabled ? pickDealForDifficulty(rules.suitCount, adjustedSliderValue(difficultySliderValue)) : null;
   gameState = picked ? createGame(picked.seed, rules) : createGame(randomSeed(), rules);
+  // Only a VERIFIED pick carries a certificate - an unverified one (the hardest end of the
+  // slider) was never actually solved, so there's genuinely no known solution to offer for it.
+  knownSolution = picked?.certificate ? { winningPath: picked.certificate.moves } : null;
   history = [];
   suppressStuckPrompt = false;
   stopTimerTick();
@@ -334,10 +362,13 @@ async function startNewGame({ skipConfirm = false } = {}) {
 
 async function restartGame() {
   if (!gameState) return;
+  cancelSolutionReplay();
   flushPendingRunCompletion();
   const answer = await showConfirm('Restart this deal from the very beginning?');
   if (answer !== 'confirm') return;
   gameState = createGame(gameState.seed, gameState.rules);
+  // knownSolution deliberately untouched - same seed/rules, so any path already found for
+  // this deal is still exactly as valid as it was before the restart.
   history = [];
   suppressStuckPrompt = false;
   stopTimerTick();
@@ -355,13 +386,238 @@ async function restartGame() {
 async function maybeOfferNewDeal() {
   if (suppressStuckPrompt || stuckPromptOpen) return;
   stuckPromptOpen = true;
-  const answer = await showConfirm('No more productive moves or deals available.\nStart a new deal?');
+  const answer = await showConfirm('No more productive moves or deals available.\nStart a new deal?', {
+    showThirdButton: Boolean(knownSolution),
+  });
   stuckPromptOpen = false;
   if (answer === 'confirm') {
     startNewGame({ skipConfirm: true });
   } else if (answer === 'cancel') {
     suppressStuckPrompt = true;
+  } else if (answer === 'third') {
+    playKnownSolution();
   }
+}
+
+// ---- "Show Solution": restarts the stuck deal and lets the player step through the real
+// winning path the background solver already found for it (see
+// knownSolution/solvableDealManager.js) with a play/pause/back/forward transport, grouped
+// into human-sized, named strategic beats (engine/strategicGroups.js - "Build Runs",
+// "Untangle Suits", etc.) rather than either a static preview (like Hint) or one long
+// uncontrollable auto-play. ----
+
+// 'idle' (no replay active - the normal game, transport hidden), 'paused' (a replay is set
+// up and the board reflects solutionMoveIndex, but nothing is advancing), 'playing'
+// (auto-advancing via scheduleNextSolutionMove/advanceSolutionReplay below).
+let solutionReplayState = 'idle';
+let solutionMoveIndex = 0; // next move in knownSolution.winningPath to commit
+let knownSolutionSections = null; // [{startIndex, endIndex, caption, ...}, ...], set fresh each time a replay starts
+let solutionReplayTimeoutHandle = null;
+const SOLUTION_REPLAY_STEP_MS = 450; // normal pace between moves within the same group
+const SOLUTION_SECTION_PAUSE_MS = 1400; // longer beat right before a new group starts, so a change in strategy actually registers
+const solutionSectionEngineAdapter = { apply: applyMove };
+
+function isSolutionSectionStart(moveIndex) {
+  if (moveIndex === 0) return false;
+  return sectionIndexForMove(knownSolutionSections, moveIndex) !== sectionIndexForMove(knownSolutionSections, moveIndex - 1);
+}
+
+// Restarts the deal and sets up the replay PAUSED, sitting at move 0 - the player presses
+// the transport's own Play button to actually start anything (see resumeSolutionReplay).
+function playKnownSolution() {
+  if (!knownSolution || solutionReplayState !== 'idle') return;
+  flushPendingRunCompletion();
+  gameState = createGame(gameState.seed, gameState.rules); // the exact deal the path was verified against
+  history = [];
+  suppressStuckPrompt = false;
+  stopTimerTick();
+  elapsedSeconds = 0;
+  animateInitialDeal();
+  knownSolutionSections = groupSolution(solutionSectionEngineAdapter, { initialState: gameState, moves: knownSolution.winningPath });
+  solutionMoveIndex = 0;
+  solutionReplayState = 'paused';
+  showSolutionTransport();
+}
+
+// The one place a move actually gets committed during a replay - shared by ordinary
+// play/resume and by "forward" (which is the same loop, just told to stop after a given
+// index instead of running indefinitely). Not used by "back", which jumps instead of
+// animating - see stepSolutionBackward.
+function advanceSolutionReplay(stopAtIndex) {
+  solutionReplayTimeoutHandle = null;
+  if (solutionReplayState !== 'playing') return; // paused or cancelled since this was scheduled
+  const index = solutionMoveIndex;
+  try {
+    commitMove(knownSolution.winningPath[index]);
+  } catch {
+    // Defensive only - e.g. the empty-column-deal rule getting flipped mid-replay (everything
+    // stays clickable during playback by design - see onBoardPointerDown) could in theory
+    // invalidate a later step. Stop cleanly rather than throw out of a timer callback.
+    finishSolutionReplay();
+    return;
+  }
+  solutionMoveIndex = index + 1;
+  if (solutionMoveIndex >= knownSolution.winningPath.length) {
+    finishSolutionReplay();
+    return;
+  }
+  if (stopAtIndex !== undefined && index >= stopAtIndex) {
+    // Finished exactly the one section "forward" asked for - pause here rather than rolling
+    // on into the next one.
+    solutionReplayState = 'paused';
+    updateSolutionTransportUI();
+    return;
+  }
+  const delay = isSolutionSectionStart(solutionMoveIndex) ? SOLUTION_SECTION_PAUSE_MS : SOLUTION_REPLAY_STEP_MS;
+  solutionReplayTimeoutHandle = setTimeout(() => advanceSolutionReplay(stopAtIndex), delay);
+}
+
+// The transport's center button, when currently showing "play."
+function resumeSolutionReplay() {
+  if (solutionReplayState !== 'paused') return;
+  solutionReplayState = 'playing';
+  updateSolutionTransportUI();
+  const delay = isSolutionSectionStart(solutionMoveIndex) ? SOLUTION_SECTION_PAUSE_MS : SOLUTION_REPLAY_STEP_MS;
+  solutionReplayTimeoutHandle = setTimeout(() => advanceSolutionReplay(undefined), delay);
+}
+
+// The transport's center button, when currently showing "pause" - stops wherever playback
+// currently is, same as any ordinary pause.
+function pauseSolutionReplay() {
+  if (solutionReplayState !== 'playing') return;
+  solutionReplayState = 'paused';
+  if (solutionReplayTimeoutHandle !== null) {
+    clearTimeout(solutionReplayTimeoutHandle);
+    solutionReplayTimeoutHandle = null;
+  }
+  updateSolutionTransportUI();
+}
+
+function toggleSolutionPlayPause() {
+  if (solutionReplayState === 'playing') pauseSolutionReplay();
+  else resumeSolutionReplay();
+}
+
+// The section solutionMoveIndex currently sits in (or -1 once the whole path is done) -
+// shared by stepSolutionForward and its own preview hint.
+function currentSolutionSectionIndex() {
+  if (!knownSolution || solutionMoveIndex >= knownSolution.winningPath.length) return -1;
+  return sectionIndexForMove(knownSolutionSections, solutionMoveIndex);
+}
+
+// Which section "Back" would actually jump to from here - if we're sitting exactly at the
+// start of our own current section (nothing of it played yet), that means the PREVIOUS
+// section, not a no-op reset of this same one. Shared by stepSolutionBackward and its hint.
+function targetSolutionSectionIndexForBack() {
+  if (!knownSolution || !knownSolutionSections.length) return -1;
+  const clampedIndex = Math.min(solutionMoveIndex, knownSolution.winningPath.length - 1);
+  const sectionIndex = sectionIndexForMove(knownSolutionSections, clampedIndex);
+  const atOwnSectionStart = solutionMoveIndex === knownSolutionSections[sectionIndex].startIndex;
+  return atOwnSectionStart ? sectionIndex - 1 : sectionIndex;
+}
+
+// Only meaningful while paused: plays through the rest of whichever section solutionMoveIndex
+// currently sits in (its first move fires immediately, not on the usual delay, so the button
+// press itself reads as the thing that moved it), then pauses again right at that section's
+// end - "all of the suited stacks happen with one forward."
+function stepSolutionForward() {
+  if (solutionReplayState !== 'paused' || !knownSolution) return;
+  const sectionIndex = currentSolutionSectionIndex();
+  if (sectionIndex < 0) return;
+  solutionReplayState = 'playing';
+  updateSolutionTransportUI();
+  advanceSolutionReplay(knownSolutionSections[sectionIndex].endIndex);
+}
+
+// Only meaningful while paused: jumps straight (no animation) to the start of the section
+// targetSolutionSectionIndexForBack identifies.
+function stepSolutionBackward() {
+  if (solutionReplayState !== 'paused' || !knownSolution) return;
+  const targetSectionIndex = targetSolutionSectionIndexForBack();
+  if (targetSectionIndex < 0) return; // already at the very first section - nothing before it
+  jumpSolutionReplayTo(knownSolutionSections[targetSectionIndex].startIndex);
+}
+
+// Rebuilds the board at exactly `targetMoveIndex` by replaying from the deal's own real
+// initial state (always reconstructable from gameState.seed/rules, since the deal itself
+// never changes during a replay) - no per-move animation, just one render() at the end.
+function jumpSolutionReplayTo(targetMoveIndex) {
+  let state = createGame(gameState.seed, gameState.rules);
+  for (let i = 0; i < targetMoveIndex; i++) state = applyMove(state, knownSolution.winningPath[i]);
+  gameState = state;
+  solutionMoveIndex = targetMoveIndex;
+  render();
+  updateSolutionTransportUI();
+}
+
+function finishSolutionReplay() {
+  solutionReplayState = 'idle';
+  solutionReplayTimeoutHandle = null;
+  hideSolutionTransport();
+}
+
+// Safe to call unconditionally any time something else is about to make the running replay's
+// assumptions stale (a new deal, a restart, an undo) - a no-op if nothing's actually playing
+// or paused.
+function cancelSolutionReplay() {
+  if (solutionReplayState === 'idle') return;
+  if (solutionReplayTimeoutHandle !== null) {
+    clearTimeout(solutionReplayTimeoutHandle);
+    solutionReplayTimeoutHandle = null;
+  }
+  solutionReplayState = 'idle';
+  hideSolutionTransport();
+}
+
+// Swaps Undo/Hint out for the transport the moment a replay starts (see playKnownSolution) -
+// neither does anything useful while one's up.
+function showSolutionTransport() {
+  undoButton.hidden = true;
+  hintButton.hidden = true;
+  solutionTransportEl.hidden = false;
+  updateSolutionTransportUI();
+}
+
+// And swaps them back whenever the replay goes idle, whichever way that happened
+// (finished, cancelled, or errored).
+function hideSolutionTransport() {
+  undoButton.hidden = false;
+  hintButton.hidden = false;
+  solutionTransportEl.hidden = true;
+}
+
+function describeSolutionSection(sectionIndex) {
+  if (sectionIndex < 0 || sectionIndex >= knownSolutionSections.length) return '';
+  return knownSolutionSections[sectionIndex].caption;
+}
+
+function setSolutionHint(el, text) {
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+// Syncs the play/pause icon+label, the back/forward enabled state, and all three preview
+// bubbles to the current replay state - called after every transition (resume, pause, a step
+// landing, playKnownSolution's initial paused setup).
+function updateSolutionTransportUI() {
+  const playing = solutionReplayState === 'playing';
+  solutionPlayIcon.hidden = playing;
+  solutionPauseIcon.hidden = !playing;
+  const label = playing ? 'Pause' : 'Play';
+  solutionPlayPauseButton.querySelector('.label').textContent = label;
+  solutionPlayPauseButton.title = label;
+  const atStart = solutionMoveIndex === 0;
+  const atEnd = !knownSolution || solutionMoveIndex >= knownSolution.winningPath.length;
+  solutionBackButton.disabled = solutionReplayState !== 'paused' || atStart;
+  solutionForwardButton.disabled = solutionReplayState !== 'paused' || atEnd;
+
+  // Only Next carries a hint - what's about to play, only meaningful while paused (nothing
+  // to "step to" mid-play). Play has none of its own since it would say the same thing Next
+  // already does. Back doesn't get one either: Back doesn't DO its target group's strategy,
+  // it just moves you to before it happened, so naming that group there read as a claim
+  // about what pressing Back accomplishes rather than what's coming up next.
+  const paused = solutionReplayState === 'paused';
+  setSolutionHint(solutionForwardHintEl, paused ? describeSolutionSection(currentSolutionSectionIndex()) : '');
 }
 
 const UNDO_TRAVEL_MS = 140; // a little snappier than a committed move's 200ms travel - reversing should read as quick
@@ -370,7 +626,9 @@ const UNDO_STOCK_RETURN_MS = 160; // likewise faster than a deal's 220ms arrival
 // True only during the brief sequenced window (see commitMove) between a run-completing
 // move's card landing in the tableau and that completed run actually sweeping up to its
 // slot - the board is showing a transient, not-yet-committed state then, so input is
-// swallowed entirely rather than let the player act on it.
+// swallowed entirely rather than let the player act on it (mirrors solutionReplayState's own
+// guard in onBoardPointerDown, just with nothing to arm/cancel - this window is too short to
+// need that).
 let runCompletionAnimating = false;
 const MOVE_TRAVEL_MS = 200; // matches flipCardFromRect's own default duration
 const RUN_LAND_HOLD_MS = 220; // a beat to actually register the completed run sitting there before it sweeps away
@@ -436,6 +694,7 @@ function animateStockReturnCard(clonedEl, fromRect) {
 }
 
 function undo() {
+  cancelSolutionReplay();
   flushPendingRunCompletion(); // a pending completion hasn't pushed to history yet - flush first so the length check below (and "current"/"previous" themselves) reflect the real committed state
   if (history.length === 0) return;
   const current = gameState;
@@ -502,7 +761,7 @@ function commitMove(move, { animate = true } = {}) {
     animateDealArrival(dealtCardIds, stockRect);
     // A run completing is its own moment, regardless of what move triggered it (a card
     // placement or a stock deal both can) - its own sound, right as it lands up top.
-    if (gameState.completedRuns.length > completedRunsBefore) playSound('run');
+    if (gameState.completedRuns.length > completedRunsBefore) playRandomSound('run');
     return;
   }
 
@@ -517,7 +776,7 @@ function commitMove(move, { animate = true } = {}) {
       history.push(preMoveState);
       gameState = finalState;
       render();
-      if (justCompleted) playSound('run');
+      if (justCompleted) playRandomSound('run');
     });
     return;
   }
@@ -556,7 +815,7 @@ function commitMove(move, { animate = true } = {}) {
     if (!withSweep) { render(); return; }
     const completedRunEntries = captureCompletedRunEntries(prospectiveDestination);
     render();
-    playSound('run');
+    playRandomSound('run');
     animateCompletedRunToSlot(completedRunEntries, completedRunsBefore);
   }
   const timeoutHandle = setTimeout(() => commitCompletion(true), MOVE_TRAVEL_MS + RUN_LAND_HOLD_MS);
@@ -623,13 +882,16 @@ function animateCompletedRunToSlot(entries, slotIndex) {
   });
 }
 
-// Deal sends a card to every column at once - a few staggered card-drop plays reads
-// better than one single sound for ten simultaneous cards landing.
+// Deal sends a card to every column at once - a few staggered plays reads better than one
+// single sound for ten simultaneous cards landing. Plays through all five slide variants in
+// a fixed sequence (not randomly) - each deal sounds the same little cascade, rather than
+// risking the same clip landing twice in a row.
 function playDealSound() {
-  playSound('cardDrop');
-  setTimeout(() => playSound('cardDrop'), 140);
-  setTimeout(() => playSound('cardDrop'), 280);
-  setTimeout(() => playSound('cardDrop'), 420);
+  playSound('cardDrop', 0);
+  setTimeout(() => playSound('cardDrop', 1), 140);
+  setTimeout(() => playSound('cardDrop', 2), 280);
+  setTimeout(() => playSound('cardDrop', 3), 420);
+  setTimeout(() => playSound('cardDrop', 4), 560);
 }
 
 const DEAL_CARD_STAGGER_MS = 45; // gap between each successively-dealt card starting its flight in
@@ -780,10 +1042,34 @@ function cardFaceHtml(card) {
   return `<img class="cardArt" src="${path}" alt="${card.rank} of ${card.suit}" draggable="false" />`;
 }
 
+const RANDOM_BACK_ID = 'random'; // the Settings dropdown's sentinel value - see resolveBackId below
+
+// A tiny, deterministic string hash (not cryptographic - just needs to spread seeds evenly
+// across however many backs exist right now) - this is what makes "Random" give the SAME
+// back every time this exact deal (gameState.seed) renders, rather than flickering to a
+// different one on every re-render, while still landing on a different back for the next
+// New Game's different seed. No extra state to persist: the seed already is this game's
+// identity, so deriving from it survives Restart/reload for free.
+function hashSeedToIndex(seed, modulus) {
+  let hash = 0;
+  const text = String(seed);
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+  return hash % modulus;
+}
+
+// Resolves the Settings panel's chosen back - either a specific id as-is, or (for "Random")
+// one concrete back picked deterministically from whatever real designs
+// assets/cardArt/backRegistry.js currently lists, for this exact game.
+function resolveBackId(backSetting, seed) {
+  if (backSetting !== RANDOM_BACK_ID) return backSetting;
+  const pool = randomizableBacks();
+  return pool[hashSeedToIndex(seed, pool.length)].id;
+}
+
 // Either the selected real back art, or our own drawn placeholder if "Simple (placeholder)"
 // is selected (or as a safe fallback if something's ever misconfigured).
 function cardBackHtml() {
-  const path = backArtPath(appearance.back);
+  const path = backArtPath(resolveBackId(appearance.back, gameState.seed));
   if (!path) return buildCardBackSvg();
   // Deliberately NOT class="cardArt" - that class is how drag-start tells a face-up (and
   // therefore pickable) card apart from a face-down one.
@@ -1208,11 +1494,11 @@ function flashArmPulse(el) {
 
 const ARM_WINDOW_MS = 2500; // how long a first click/tap stays "armed" for a confirming second one
 
-// Guards an easy-to-trigger-by-accident dismiss - a backdrop click meant for some button
-// nearby, not a deliberate "close this". Returns an event handler that runs `action` on the
-// SECOND call within the window and just plays `armFeedback()` on the first - e.g. losing an
-// in-progress game to one stray tap on a dialog's backdrop is worse than that tap doing
-// nothing the first time.
+// Guards an easy-to-trigger-by-accident dismiss/cancel - a backdrop click meant for some
+// button nearby, or (see onBoardPointerDown) a board touch meant to resume play but landing
+// mid solution-replay. Returns an event handler that runs `action` on the SECOND call within
+// the window and just plays `armFeedback()` on the first - e.g. losing an in-progress game to
+// one stray tap on a dialog's backdrop is worse than that tap doing nothing the first time.
 function createArmedAction(armFeedback, action) {
   let armedUntil = 0;
   return () => {
@@ -1562,7 +1848,15 @@ function resolveDropColumn(ghostEl, fromColumn, candidateColumns) {
   return best;
 }
 
+// Module-scope (not created fresh per call) so "first touch arms, second confirms" state
+// survives between separate taps on the board while a solution replay is running.
+const boardTouchArmedCancel = createArmedAction(() => flashArmPulse(boardEl), cancelSolutionReplay);
+
 function onBoardPointerDown(event) {
+  if (solutionReplayState !== 'idle') {
+    boardTouchArmedCancel();
+    return; // swallow the touch entirely - a replay is up (playing or paused), not interactive right now
+  }
   if (runCompletionAnimating) return; // showing a transient, not-yet-committed board - too brief a window to need the arm/cancel treatment above
 
   const cardEl = event.target.closest('.card');
@@ -1864,6 +2158,12 @@ function populateAppearanceSelects() {
     option.textContent = back.name;
     backSelect.appendChild(option);
   }
+  // Last in the list, deliberately - a different real back (see resolveBackId) every game
+  // rather than one more fixed design to scroll past on the way to it.
+  const randomOption = document.createElement('option');
+  randomOption.value = RANDOM_BACK_ID;
+  randomOption.textContent = 'Random';
+  backSelect.appendChild(randomOption);
   themeSelect.value = appearance.theme;
   backgroundSelect.value = appearance.background;
   faceDeckSelect.value = appearance.faceDeck;
@@ -2213,6 +2513,9 @@ stockRowEl.addEventListener('click', handleStockTap);
 document.getElementById('newGameButton').addEventListener('click', startNewGame);
 document.getElementById('restartButton').addEventListener('click', restartGame);
 undoButton.addEventListener('click', undo);
+solutionBackButton.addEventListener('click', stepSolutionBackward);
+solutionPlayPauseButton.addEventListener('click', toggleSolutionPlayPause);
+solutionForwardButton.addEventListener('click', stepSolutionForward);
 document.getElementById('hintButton').addEventListener('click', showHint);
 settingsButton.addEventListener('click', openSettings);
 document.getElementById('closeSettingsButton').addEventListener('click', closeSettings);
@@ -2301,7 +2604,21 @@ function buildDebugScenario(name) {
 
 const debugScenarioName = new URLSearchParams(location.search).get('debugScenario');
 const debugScenario = buildDebugScenario(debugScenarioName);
-if (debugScenario) {
+if (debugScenarioName === 'showSolution') {
+  // Drops straight into the Show Solution transport using a real, already-verified 4-suit
+  // certificate from the bundled starter catalog (assets/starterDifficultyDeals.json) -
+  // lets this UI be tested without first reaching a genuinely stuck game. Fetched rather
+  // than embedded inline so this dev aid doesn't bloat main.js with ~146 moves of JSON, and
+  // stays correct automatically if the catalog is ever regenerated.
+  fetch('assets/starterDifficultyDeals.json').then((r) => r.json()).then((catalog) => {
+    const entry = catalog.verified['4'][0];
+    gameState = entry.certificate.initialState;
+    history = [];
+    elapsedSeconds = 0;
+    knownSolution = { winningPath: entry.certificate.moves };
+    playKnownSolution();
+  });
+} else if (debugScenario) {
   gameState = debugScenario;
   history = [];
   elapsedSeconds = 0;
@@ -2313,6 +2630,7 @@ if (debugScenario) {
     gameState = savedSession.gameState;
     history = savedSession.history;
     elapsedSeconds = Number(savedSession.elapsedSeconds) || 0; // optional field - absent in sessions saved before the timer existed
+    knownSolution = savedSession.knownSolution ?? null; // same - absent in sessions saved before this feature existed
     render();
   } else {
     startNewGame();

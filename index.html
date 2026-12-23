@@ -56,6 +56,32 @@
   <button id="undoButton" title="Undo (U)"><span class="icon"><svg viewBox="1.7 6 21.1 11" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg></span><span class="label">Undo</span></button>
   <button id="hintButton" title="Hint (H)"><span class="icon">?</span><span class="label">Hint</span></button>
 
+  <!-- "Show Solution" transport - one cluster, replacing Undo/Hint entirely while a replay
+       is up (see showSolutionTransport/hideSolutionTransport in main.js), Back/Next sitting
+       directly beside Play/Pause rather than at the screen edges. Only Next carries a hint
+       bubble (solutionForwardHint, populated in main.js) describing what's about to play -
+       Play has none of its own (same text Next already shows), and Back doesn't get one
+       either: Back doesn't DO its target group's strategy, it just moves you to before it
+       happened, so labeling it there overclaimed what pressing Back accomplishes. -->
+  <div id="solutionTransport" class="solutionTransport" hidden>
+    <button id="solutionBackButton" class="solutionStepButton" title="Previous section">
+      <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polygon points="17,3 7,12 17,21" fill="currentColor"/></svg></span>
+      <span class="label">Back</span>
+    </button>
+    <button id="solutionPlayPauseButton" title="Play">
+      <span class="icon">
+        <svg class="solutionPlayIcon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polygon points="6,3 21,12 6,21" fill="currentColor"/></svg>
+        <svg class="solutionPauseIcon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" hidden><rect x="5" y="3" width="5" height="18" fill="currentColor"/><rect x="14" y="3" width="5" height="18" fill="currentColor"/></svg>
+      </span>
+      <span class="label">Play</span>
+    </button>
+    <button id="solutionForwardButton" class="solutionStepButton" title="Next section">
+      <div id="solutionForwardHint" class="solutionSectionHint" hidden></div>
+      <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polygon points="7,3 17,12 7,21" fill="currentColor"/></svg></span>
+      <span class="label">Next</span>
+    </button>
+  </div>
+
   <div id="settingsPanel" class="settingsPanel" hidden>
     <h2>Settings</h2>
 
@@ -203,6 +229,7 @@
     <p id="confirmMessage"></p>
     <div class="confirmActions">
       <button id="confirmCancelButton">Cancel</button>
+      <button id="confirmThirdButton" class="confirmThird" hidden>Show Solution</button>
       <button id="confirmOkButton" class="confirmOk">OK</button>
     </div>
   </div>

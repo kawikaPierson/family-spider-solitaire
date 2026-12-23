@@ -6,10 +6,34 @@
     "file": "crimson-lattice.svg"
   },
   {
-    "id": "blue-rosette",
-    "name": "Blue Rosette",
+    "id": "art-deco",
+    "name": "Art Deco",
     "theme": "light",
-    "file": "blue-rosette.svg"
+    "file": "art-deco.svg"
+  },
+  {
+    "id": "hibiscus",
+    "name": "Hibiscus",
+    "theme": "light",
+    "file": "hibiscus.svg"
+  },
+  {
+    "id": "copper-contours",
+    "name": "Copper Contours",
+    "theme": "light",
+    "file": "copper-contours.svg"
+  },
+  {
+    "id": "walnut",
+    "name": "Walnut",
+    "theme": "dark",
+    "file": "walnut.svg"
+  },
+  {
+    "id": "honeycomb",
+    "name": "Honeycomb",
+    "theme": "light",
+    "file": "honeycomb.svg"
   },
   {
     "id": "charcoal-geometry",
@@ -18,22 +42,34 @@
     "file": "charcoal-geometry.svg"
   },
   {
-    "id": "midnight-rosettes",
-    "name": "Midnight Rosettes",
-    "theme": "dark",
-    "file": "midnight-rosettes.svg"
-  },
-  {
-    "id": "amethyst",
-    "name": "Amethyst",
-    "theme": "dark",
-    "file": "amethyst.svg"
+    "id": "botanical",
+    "name": "Botanical",
+    "theme": "light",
+    "file": "botanical.svg"
   },
   {
     "id": "deep-jade",
     "name": "Deep Jade",
     "theme": "dark",
     "file": "deep-jade.svg"
+  },
+  {
+    "id": "lagoon",
+    "name": "Lagoon",
+    "theme": "light",
+    "file": "lagoon.svg"
+  },
+  {
+    "id": "porcelain",
+    "name": "Porcelain",
+    "theme": "light",
+    "file": "porcelain.svg"
+  },
+  {
+    "id": "midnight-rosettes",
+    "name": "Midnight Rosettes",
+    "theme": "dark",
+    "file": "midnight-rosettes.svg"
   },
   {
     "id": "spider-silk",
@@ -48,15 +84,15 @@
     "file": "spider-silk-dark.svg"
   },
   {
-    "id": "botanical",
-    "name": "Botanical",
-    "theme": "light",
-    "file": "botanical.svg"
+    "id": "amethyst",
+    "name": "Amethyst",
+    "theme": "dark",
+    "file": "amethyst.svg"
   },
   {
-    "id": "art-deco",
-    "name": "Art Deco",
-    "theme": "light",
-    "file": "art-deco.svg"
+    "id": "vineyard",
+    "name": "Vineyard",
+    "theme": "dark",
+    "file": "vineyard.svg"
   }
 ]
