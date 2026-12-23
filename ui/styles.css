@@ -5,6 +5,10 @@
 :root[data-theme="light"] {
   --brass: #c9a35a;
   --ivory: #f2ead9;
+  /* The "hard" end of the difficulty slider's gradient - deliberately the same deep purple
+     regardless of theme (unlike brass/ivory above), since it's standing in for a fixed point
+     on a difficulty scale, not a piece of the app's own light/dark chrome. */
+  --difficulty-hard: #260638;
 }
 
 :root[data-theme="dark"] {
@@ -237,7 +241,26 @@ html, body {
   font-size: 0.9rem;
   min-height: 1.4em;
 }
-.status.won { color: #f6d87a; font-weight: 700; font-size: 2rem; text-align: center; }
+/* Overlaid dead-center on the whole screen (same top/left/translate centering trick as
+   .settingsPanel below), not just centered within the status bar's own horizontal strip -
+   winning is the one moment that deserves to interrupt everything else on screen. Sized via
+   clamp rather than a flat 3x (6rem) so it still fits narrow phones: the vw term shrinks it
+   before it would ever need to wrap or overflow. */
+.status.won {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 55;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 1rem;
+  pointer-events: none;
+  color: #f6d87a;
+  font-weight: 700;
+  font-size: clamp(2rem, 15vw, 6rem);
+  text-align: center;
+}
 .status.stuck { color: #e8a56b; }
 
 /* Landscape has no height to spare - cut the status bar's own vertical padding to a fifth. */
@@ -503,6 +526,20 @@ html, body {
 .noMoveShake { animation: noMoveShake 300ms ease-in-out; }
 .noMoveFlash { outline: 3px solid var(--brass); outline-offset: 2px; }
 
+/* "Armed" feedback for the first of two clicks/taps createArmedAction requires (see
+   main.js) - a stray tap near a dialog's backdrop shouldn't dismiss it on the spot, but
+   should still visibly register SOMETHING happened. Deliberately a quiet dim-pulse rather
+   than the shake above - this wasn't invalid, it's just not confirmed yet. Reduced motion
+   falls back to the same brass outline-flash used above, rather than no feedback at all. */
+@keyframes armPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.armPulse { animation: armPulse 180ms ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .armPulse { animation: none; outline: 3px solid var(--brass); outline-offset: 2px; }
+}
+
 /* ---- Settings panel ---- */
 .settingsBackdrop {
   position: fixed;
@@ -555,6 +592,126 @@ html, body {
   flex: none;
   accent-color: var(--brass);
   cursor: pointer;
+}
+
+/* "Choose difficulty"'s easy-hard slider - discretized (step=5, see index.html) rather than
+   a literal continuous drag, with nudge buttons on either side for a precise one-step tap on
+   a phone instead of a fiddly drag. */
+.difficultyLabels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0.3rem 0.1rem 0.15rem;
+}
+
+.difficultyLabelEasy { color: var(--brass); }
+/* The deep purple reads too close to the felt behind it on its own - a brass outline (four
+   directional text-shadows, since -webkit-text-stroke isn't universally supported) keeps
+   "Hard" legible against any background the same way everything else bronze-rimmed in this
+   UI stays legible against the felt. */
+.difficultyLabelHard {
+  color: var(--difficulty-hard);
+  text-shadow:
+    -1px -1px 0 var(--brass),
+    1px -1px 0 var(--brass),
+    -1px 1px 0 var(--brass),
+    1px 1px 0 var(--brass);
+}
+
+.difficultySliderControls {
+  gap: 0.1rem;
+}
+
+.difficultySliderControls input[type='range'] {
+  flex: 1;
+  cursor: pointer;
+  height: 1.6rem;
+  /* Set/updated from JS (updateDifficultySliderFill in main.js) every time the value changes -
+     --fill-color is the brass-to-purple mix AT the current value, --fill-percent is where the
+     thumb sits, so the whole filled portion left of the thumb reads as one solid color that
+     shifts as you drag, rather than a fixed gradient painted under a thumb that just slides
+     over it. */
+  --fill-color: var(--brass);
+  --fill-percent: 50%;
+  /* Fully custom track/thumb below (not just accent-color) - a plain tint can't do a
+     dynamically-colored fill, only a uniform static one. */
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+/* Duplicated across the two vendor-prefixed track pseudo-elements; there's no unprefixed
+   standard for styling a range track's fill. */
+.difficultySliderControls input[type='range']::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--felt-dark) var(--fill-percent), var(--felt-dark) 100%);
+}
+
+.difficultySliderControls input[type='range']::-moz-range-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--felt-dark) var(--fill-percent), var(--felt-dark) 100%);
+}
+
+/* A neutral ivory thumb (rather than color-matching the gradient) stays legible at any
+   position along it, including right over the darkest purple end. */
+.difficultySliderControls input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.3rem;
+  height: 1.3rem;
+  margin-top: -0.4rem; /* centers the thumb on the thinner track - WebKit doesn't do this automatically the way Firefox does */
+  border-radius: 50%;
+  background: var(--ivory);
+  border: 2px solid var(--felt-deep);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+.difficultySliderControls input[type='range']::-moz-range-thumb {
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 50%;
+  background: var(--ivory);
+  border: 2px solid var(--felt-deep);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* No circle/background any more - just the bare triangle, sized to a comfortable tap target
+   but otherwise invisible, sitting right up against the slider track's own edge. */
+.difficultyNudge {
+  flex: none;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: none;
+  background: none;
+  color: var(--brass);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* Arrowhead-only (no stem) triangle, in the button's own brass color via currentColor.
+   Beveled via three stacked filters: a bright highlight up-left and a dark shadow down-right
+   (the actual "raised edge" read), plus a soft ambient shadow underneath both so the shape
+   still reads as sitting slightly proud of the panel, not just outlined. */
+.difficultyNudge svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  filter:
+    drop-shadow(-1px -1px 0.5px rgba(255, 255, 255, 0.55))
+    drop-shadow(1.5px 1.5px 0.5px rgba(0, 0, 0, 0.7))
+    drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+}
+
+.difficultyNudge:active {
+  color: var(--ivory);
+  transform: scale(0.88);
 }
 
 .settingsPanel select {

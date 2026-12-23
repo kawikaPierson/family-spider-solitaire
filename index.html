@@ -72,6 +72,21 @@
         <input type="checkbox" id="allowEmptyDealCheckbox" class="bigCheckbox">
         Allow dealing onto an empty column
       </label>
+      <label class="checkboxRow">
+        <input type="checkbox" id="difficultyEnabledCheckbox" class="bigCheckbox">
+        Choose difficulty
+      </label>
+      <div class="difficultySliderSection" id="difficultySliderRow" hidden>
+        <div class="difficultyLabels"><span class="difficultyLabelEasy">Easy</span><span class="difficultyLabelHard">Hard</span></div>
+        <div class="settingsRow difficultySliderControls">
+          <!-- Arrowhead only, no stem - a plain triangle reads as "nudge this direction" more
+               than a full arrow glyph would, and the drop-shadow pair in styles.css gives it a
+               slightly beveled, raised look rather than a flat shape. -->
+          <button id="difficultyDecreaseButton" class="difficultyNudge" type="button" aria-label="Easier"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><polygon points="12,2 4,8 12,14" fill="currentColor"/></svg></button>
+          <input type="range" id="difficultySlider" min="0" max="100" step="5" value="50" aria-label="Difficulty">
+          <button id="difficultyIncreaseButton" class="difficultyNudge" type="button" aria-label="Harder"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><polygon points="4,2 12,8 4,14" fill="currentColor"/></svg></button>
+        </div>
+      </div>
     </section>
 
     <section>
