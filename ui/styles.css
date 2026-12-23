@@ -155,9 +155,11 @@ html, body {
    everything else there. font-variant-numeric keeps each digit the same width, so the
    colon doesn't visibly shift left/right as the seconds tick over e.g. :09 -> :10. */
 .timerText {
-  color: var(--ivory);
+  color: var(--brass);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  font-weight: 700;
+  font-size: 1.4em;
 }
 
 #stockRow {
