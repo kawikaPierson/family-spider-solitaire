@@ -312,6 +312,27 @@ html, body {
   filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 
+/* "Peek": pressing any buried card - movable or not - temporarily opens up real room for it,
+   rather than just floating a scaled copy over whatever still covers it - the card directly
+   below it gets its default, uncompressed gap (see peekMakingRoom below) instead of its
+   current compressed one, exactly as if the stack only had a few cards in it. Every card
+   after that one shifts down with it, in normal flow, with no transform/z-index trick needed -
+   which also means the rest of the stack keeps its own normal (less compressed) spacing for
+   as long as the peek is open, making each of those easier to individually hover onto in
+   turn. Deliberately doesn't touch coloration at all - a not-currently-movable card stays
+   just as dimmed through a peek as it was before one, since the point is only to make room
+   to see it, not to also make it look like something it isn't (legally movable).
+   See main.js for the press/hold/drag-across lifecycle (setPeekingElement et al). */
+/* Applied to the one card whose gap is being opened up for a peek - scoped here rather than
+   added to the base .card rule so ordinary rendering (every move, resize, deck change) still
+   snaps spacing instantly, the same as it always has. */
+.peekMakingRoom {
+  transition: margin-top 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .peekMakingRoom { transition: none; }
+}
+
 #stock .card { cursor: pointer; }
 
 .dragGhost {

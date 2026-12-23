@@ -707,6 +707,7 @@ function render() {
 }
 
 function renderBoard() {
+  discardPeekState(); // about to tear down every card element - any peek's elements would be stale/detached, and restoring a doomed element's margin would be pointless anyway
   boardEl.innerHTML = '';
   const columnEls = gameState.columns.map((column, columnIndex) => {
     const columnEl = document.createElement('div');
@@ -1011,7 +1012,14 @@ function handleCardTap(columnIndex, cardIndex) {
     (m) => m.type === 'move' && m.from === columnIndex && m.cardIndex === cardIndex
   );
   if (candidateMoves.length === 0) {
-    flashNoLegalMove(columnIndex, cardIndex); // not a legal pickup, or no legal destination - say so, rather than nothing happening
+    // A card with something covering it already got its "let me see it" moment from the peek
+    // (see cardHasPeekableCover/onBoardPointerDown), movable or not - shaking it too would be
+    // redundant and visually busy. A face-down tap, or the one exposed/last card with
+    // genuinely nowhere to go (nothing covers it, so peek never had anything to open up
+    // there), has no peek to show instead, so it still needs the shake as its only feedback.
+    if (!cardHasPeekableCover(columnIndex, cardIndex)) {
+      flashNoLegalMove(columnIndex, cardIndex);
+    }
     return;
   }
   const preMoveState = gameState;
@@ -1045,6 +1053,108 @@ function handleStockTap() {
     // the same shake as any other blocked tap, instead of silently doing nothing.
     flashNoMove(stockEl);
   }
+}
+
+// ---- "Peek": pressing any buried card - movable or not - temporarily opens up the gap
+// before the card covering it to its default, uncompressed size - exactly as if the stack
+// only had a few cards in it - rather than floating a scaled copy over whatever still covers
+// it. Every card after that point shifts down with it, in normal flow, which also means the
+// rest of the stack is briefly less compressed, making each of those easier to individually
+// hover onto in turn. Holding and sliding across other such cards swaps the peek to follow
+// the pointer, like a finger dragged across a hand of real cards to read them one at a time.
+// A movable card's peek is only ever a "before the drag" moment, though: the instant the
+// pointer actually crosses the drag threshold on one, onBoardPointerMove clears the peek and
+// hands off to a real drag, whose own ghost already shows the card clearly. ----
+
+const PEEK_LINGER_MS = 500; // how long a peek stays open after release - long enough for a quick tap's peek to actually be read, not just flash
+
+let peekState = null; // { peekedEl, coveringEl, originalMarginTop } - null whenever nothing's being peeked
+let peekLingerTimeout = null;
+
+// Whether a peek could ever do anything useful here: face-up, with another card actually
+// covering it. Deliberately NOT restricted to not-currently-movable cards - a genuinely
+// movable card gets the exact same "let me see it" moment during the hold before the drag
+// threshold is crossed (see onBoardPointerMove, which already clears the peek and hands off
+// to a real drag the instant one actually starts). The exposed/last card of a column has
+// nothing covering it - there'd be no gap for a peek to open - so it's excluded here too,
+// the same as a tap on it with nowhere to go still falls through to the ordinary shake.
+function cardHasPeekableCover(columnIndex, cardIndex) {
+  const column = gameState.columns[columnIndex];
+  const card = column?.[cardIndex];
+  return Boolean(card && card.faceUp && cardIndex + 1 < column.length);
+}
+
+function isPeekableCard(cardEl, columnIndex, cardIndex) {
+  if (!cardEl || columnIndex === null || cardIndex === null || Number.isNaN(cardIndex)) return false;
+  return cardHasPeekableCover(columnIndex, cardIndex);
+}
+
+// The gap a card of this type would get at full, uncompressed default spacing (the same
+// fractions computeColumnSteps falls back from, not whatever compressed value it actually
+// landed on) - this is what "a few cards on the stack" spacing looks like.
+const PEEK_EXPANSION_FACTOR = 0.75; // how much of the way to the full, uncompressed default gap a peek actually opens to - full felt like more reveal than needed
+
+function defaultOverlapMarginTopPx(cardEl, faceUp) {
+  const cardHeight = cardEl.getBoundingClientRect().width * (280 / 200);
+  const fraction = (faceUp ? FACE_UP_DEFAULT_FRACTION : FACE_DOWN_DEFAULT_FRACTION) * PEEK_EXPANSION_FACTOR;
+  return cardHeight * fraction - cardHeight;
+}
+
+// Undoes whatever peekState is currently holding open, restoring the covering card's actual
+// (possibly still-compressed) spacing - the normal end of a peek. Doesn't touch the DOM at
+// all if nothing's open, so it's always safe to call speculatively.
+function clearPeek() {
+  if (!peekState) return;
+  peekState.coveringEl.style.marginTop = peekState.originalMarginTop;
+  peekState.coveringEl.classList.remove('peekMakingRoom');
+  peekState = null;
+}
+
+// Discards any peek state without trying to restore it - for when the cards themselves are
+// about to be torn down anyway (a fresh renderBoard), where restoring a soon-to-be-deleted
+// element's margin would be pointless and the elements may already be stale.
+function discardPeekState() {
+  if (peekLingerTimeout) {
+    clearTimeout(peekLingerTimeout);
+    peekLingerTimeout = null;
+  }
+  peekState = null;
+}
+
+// Swaps the peek to the given card (or clears it entirely for `null`) - immediately, no
+// lingering, since this is only ever called while the pointer is still actively down and
+// moving. `columnIndex`/`cardIndex` are only needed when opening a new peek.
+function setPeekingElement(cardEl, columnIndex, cardIndex) {
+  if (peekLingerTimeout) {
+    clearTimeout(peekLingerTimeout);
+    peekLingerTimeout = null;
+  }
+  if (peekState && peekState.peekedEl === cardEl) return;
+  clearPeek();
+  if (!cardEl) return;
+
+  // isPeekableCard already guarantees this card isn't the exposed/last one, so a covering
+  // card at cardIndex + 1 always exists.
+  const columnEl = cardEl.closest('.column');
+  const coveringEl = columnEl?.querySelector(`.card[data-card-index="${cardIndex + 1}"]`);
+  if (!coveringEl) return;
+  const coveringCard = gameState.columns[columnIndex][cardIndex + 1];
+
+  const originalMarginTop = coveringEl.style.marginTop;
+  coveringEl.classList.add('peekMakingRoom');
+  coveringEl.style.marginTop = `${defaultOverlapMarginTopPx(coveringEl, coveringCard.faceUp)}px`;
+  peekState = { peekedEl: cardEl, coveringEl, originalMarginTop };
+}
+
+// Called once the pointer's gone up or been cancelled - lets an open peek stay open a little
+// longer instead of snapping shut the instant the finger lifts, so even a quick tap (no hold
+// at all) still gives a real moment to read the card.
+function schedulePeekDismiss() {
+  if (!peekState || peekLingerTimeout) return;
+  peekLingerTimeout = setTimeout(() => {
+    clearPeek();
+    peekLingerTimeout = null;
+  }, PEEK_LINGER_MS);
 }
 
 // ---- Pointer handling: one pointerdown-move-up cycle decides for itself whether it was a
@@ -1252,6 +1362,8 @@ function onBoardPointerDown(event) {
   // can start a drag; tapping empty space is still handled, just with no drag possible.
   const dragCandidateEl = cardEl && cardEl.querySelector('.cardArt') ? cardEl : null;
 
+  if (isPeekableCard(cardEl, column, cardIndex)) setPeekingElement(cardEl, column, cardIndex);
+
   pendingPointer = {
     column,
     cardIndex,
@@ -1263,11 +1375,46 @@ function onBoardPointerDown(event) {
     dragging: false,
     ghost: null,
     hiddenEls: [],
+    // Tracks whichever card is currently hovered, and where the pointer was the moment it
+    // started hovering THAT one specifically - see onBoardPointerMove's horizontal-dominance
+    // check, which measures from here rather than from startX/startY. Sliding down a column
+    // to reach a card already spends plenty of vertical distance from the original press;
+    // measuring from the original press would mean that descent counts against a later
+    // sideways move forever, even once the pointer isn't going anywhere but sideways anymore.
+    hoveredEl: cardEl,
+    hoverOriginX: event.clientX,
+    hoverOriginY: event.clientY,
   };
   pendingPointer.captureEl.setPointerCapture(event.pointerId);
   pendingPointer.captureEl.addEventListener('pointermove', onBoardPointerMove);
   pendingPointer.captureEl.addEventListener('pointerup', onBoardPointerUp);
   pendingPointer.captureEl.addEventListener('pointercancel', onBoardPointerCancel);
+}
+
+// Actually starts a real drag for the given pickup, building the ghost and hiding the
+// originals - shared by both ways a drag can begin (pressed directly on a movable card, or
+// slid from an invalid one onto a movable one - see onBoardPointerMove). Updates
+// pending.column/cardIndex to match, since the second case picks up a different card than
+// whatever was originally pressed. Deliberately doesn't touch any open peek: the gap it
+// opened stays open for the whole drag rather than snapping shut right as it starts; a
+// successful drop re-renders everything fresh anyway (discardPeekState in renderBoard), and a
+// failed one explicitly closes it back up in animateGhostReturn, once the original cards are
+// actually visible again to close it against.
+function beginDrag(pending, column, cardIndex, event) {
+  pending.column = column;
+  pending.cardIndex = cardIndex;
+  const columnEl = boardEl.querySelector(`.column[data-column="${column}"]`);
+  const cardElements = cardRunCardElements(columnEl, cardIndex);
+  const originRect = cardElements[0].getBoundingClientRect(); // remembered so an invalid drop can animate smoothly back to it
+  const { ghost, grabOffsetX, grabOffsetY } = buildDragGhost(cardElements, event);
+  pending.dragging = true;
+  pending.ghost = ghost;
+  pending.grabOffsetX = grabOffsetX;
+  pending.grabOffsetY = grabOffsetY;
+  pending.originLeft = originRect.left;
+  pending.originTop = originRect.top;
+  pending.hiddenEls = cardElements;
+  cardElements.forEach((el) => { el.style.visibility = 'hidden'; });
 }
 
 function onBoardPointerMove(event) {
@@ -1278,23 +1425,51 @@ function onBoardPointerMove(event) {
   const dy = event.clientY - pending.startY;
 
   if (!pending.dragging) {
-    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+    // Follows the pointer across whatever not-currently-movable card is under it right now,
+    // independent of the drag-threshold check below - a held-down press can slide across
+    // several such cards, each one taking its turn being expanded, without ever moving far
+    // enough (or onto a genuinely movable card) to trigger a real drag.
+    const hoveredCardEl = document.elementFromPoint(event.clientX, event.clientY)?.closest('.card');
+    let hoveredColumn = null;
+    let hoveredCardIndex = null;
+    if (hoveredCardEl) {
+      const hoveredColumnEl = hoveredCardEl.closest('.column');
+      hoveredColumn = hoveredColumnEl ? Number(hoveredColumnEl.dataset.column) : null;
+      hoveredCardIndex = Number(hoveredCardEl.dataset.cardIndex);
+      if (isPeekableCard(hoveredCardEl, hoveredColumn, hoveredCardIndex)) setPeekingElement(hoveredCardEl, hoveredColumn, hoveredCardIndex);
+    }
+    // Resets the "how far has the pointer moved horizontally" reference every time what's
+    // actually under it changes - see the comment on hoveredEl/hoverOriginX/Y in
+    // onBoardPointerDown for why this has to be separate from startX/startY.
+    if (hoveredCardEl !== pending.hoveredEl) {
+      pending.hoveredEl = hoveredCardEl;
+      pending.hoverOriginX = event.clientX;
+      pending.hoverOriginY = event.clientY;
+    }
+
     // Any valid run can be picked up and dragged, even if nothing currently accepts it -
     // it'll just snap back on drop. Refusing to even start the drag felt like nothing
     // happened at all, which is worse than letting the player try and see it bounce back.
-    if (!isPickupStart(gameState, pending.column, pending.cardIndex)) return; // not a valid run at all
-    const columnEl = boardEl.querySelector(`.column[data-column="${pending.column}"]`);
-    const cardElements = cardRunCardElements(columnEl, pending.cardIndex);
-    const originRect = cardElements[0].getBoundingClientRect(); // remembered so an invalid drop can animate smoothly back to it
-    const { ghost, grabOffsetX, grabOffsetY } = buildDragGhost(cardElements, event);
-    pending.dragging = true;
-    pending.ghost = ghost;
-    pending.grabOffsetX = grabOffsetX;
-    pending.grabOffsetY = grabOffsetY;
-    pending.originLeft = originRect.left;
-    pending.originTop = originRect.top;
-    pending.hiddenEls = cardElements;
-    cardElements.forEach((el) => { el.style.visibility = 'hidden'; });
+    if (isPickupStart(gameState, pending.column, pending.cardIndex)) {
+      // Pressed directly on a movable card - the classic, simple feel: any sufficiently far
+      // move in any direction is a drag, exactly as it always was.
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      beginDrag(pending, pending.column, pending.cardIndex, event);
+    } else if (
+      hoveredCardEl
+      && hoveredColumn !== null
+      && isPickupStart(gameState, hoveredColumn, hoveredCardIndex)
+      && Math.abs(event.clientX - pending.hoverOriginX) >= DRAG_THRESHOLD_PX
+      && Math.abs(event.clientX - pending.hoverOriginX) >= Math.abs(event.clientY - pending.hoverOriginY)
+    ) {
+      // Started on a card that couldn't be picked up at all - the only way this becomes a
+      // real drag is by sliding onto a DIFFERENT, genuinely movable card nearby (continuing
+      // the peek-hop) and then moving clearly sideways FROM THERE, which reads as "actually,
+      // drag THIS one" rather than "just scrubbing down the pile to look at things".
+      beginDrag(pending, hoveredColumn, hoveredCardIndex, event);
+    } else {
+      return;
+    }
   }
 
   pending.ghost.style.left = `${event.clientX - pending.grabOffsetX}px`;
@@ -1336,6 +1511,9 @@ function onBoardPointerUp(event) {
     return;
   }
 
+  // Let a peek in progress (if any) linger a moment rather than vanish the instant the
+  // finger lifts - even a quick tap should give a real chance to read the card.
+  schedulePeekDismiss();
   // No real drag happened (pointer never crossed the threshold) - treat it as a plain tap.
   handleCardTap(pending.column, pending.cardIndex);
 }
@@ -1349,6 +1527,7 @@ function animateGhostReturn(pending) {
   const cleanup = () => {
     ghost.remove();
     pending.hiddenEls.forEach((el) => { el.style.visibility = ''; });
+    clearPeek(); // any gap left open through the drag closes back up now that the original cards are visible again to close it against
   };
 
   const currentLeft = parseFloat(ghost.style.left) || 0;
@@ -1375,6 +1554,7 @@ function onBoardPointerCancel() {
   detachPointerListeners(pending);
   if (pending.ghost) pending.ghost.remove();
   pendingPointer = null;
+  schedulePeekDismiss();
   render(); // restores visibility on any cards hidden mid-drag
 }
 
