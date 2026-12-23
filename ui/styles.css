@@ -90,6 +90,7 @@ html, body {
   align-items: center;
   gap: clamp(0.3rem, 1.5vw, 1rem);
   flex: 1;
+  flex-wrap: wrap; /* lets an overflowing group's buttons wrap onto a second line instead of spilling into a neighboring group's space - e.g. the stock pile, once the filled-gold toolbar buttons outgrow their third on a moderately narrow desktop window */
 }
 .topBarLeft { justify-content: flex-start; }
 .topBarCenter { justify-content: center; }
