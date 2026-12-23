@@ -8,9 +8,7 @@ const BASE_DIR = 'assets/cardArt/backs';
 // Ordered by dominant color, roughly rainbow (red -> orange -> yellow -> green -> blue ->
 // violet) - the Settings dropdown is plain text with no color swatch, but a browsing player
 // scanning for "something bluish" still benefits from similar designs sitting together.
-// 'placeholder' is first and exempt from that ordering - it has no real color to place.
 export const CARD_BACKS = [
-  { id: 'placeholder', name: 'Simple', theme: 'dark', file: null },
   { id: 'crimson-lattice', name: 'Crimson Lattice', theme: 'light', file: 'crimson-lattice.svg' }, // red
   { id: 'art-deco', name: 'Art Deco', theme: 'light', file: 'art-deco.svg' }, // deep red/maroon
   { id: 'hibiscus', name: 'Hibiscus', theme: 'light', file: 'hibiscus.svg' }, // coral/pink

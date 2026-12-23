@@ -6,7 +6,7 @@
 // otherwise unused - its only job is making this file's own bytes change whenever precached
 // content changes, since the browser's update check only ever byte-compares THIS file,
 // never anything pulled in via importScripts() (like sw-precache-manifest.js).
-const BUILD_ID = '3cb3ed492ef59839';
+const BUILD_ID = 'd1ec19b72a3d788b';
 importScripts('./sw-precache-manifest.js');
 
 const CACHE_NAME = `spider-precache-${self.PRECACHE_VERSION}`;

@@ -54,7 +54,6 @@ let knownSolution = null;
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
 // current game immediately rather than waiting for the next new game.
 let appearance = {
-  theme: 'light',
   background: 'green-felt',
   faceDeck: 'aiSimplified',
   back: 'spider-silk',
@@ -96,7 +95,6 @@ const settingsBackdropEl = document.getElementById('settingsBackdrop');
 const undoHotkeyButton = document.getElementById('undoHotkeyButton');
 const hintHotkeyButton = document.getElementById('hintHotkeyButton');
 const hotkeysSection = document.getElementById('hotkeysSection');
-const themeSelect = document.getElementById('themeSelect');
 const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const backSelect = document.getElementById('backSelect');
@@ -408,7 +406,11 @@ async function maybeOfferNewDeal() {
 
 // 'idle' (no replay active - the normal game, transport hidden), 'paused' (a replay is set
 // up and the board reflects solutionMoveIndex, but nothing is advancing), 'playing'
-// (auto-advancing via scheduleNextSolutionMove/advanceSolutionReplay below).
+// (auto-advancing indefinitely - the Play button, now showing Pause), 'stepping' (Next's own
+// bounded auto-advance through one whole group - mechanically identical to 'playing' for
+// advanceSolutionReplay's purposes, see its guard below, but deliberately a DIFFERENT value
+// so the Play button's own icon/label stay showing "Play" rather than flipping to Pause for
+// an advance the player didn't actually start via Play).
 let solutionReplayState = 'idle';
 let solutionMoveIndex = 0; // next move in knownSolution.winningPath to commit
 let knownSolutionSections = null; // [{startIndex, endIndex, caption, ...}, ...], set fresh each time a replay starts
@@ -445,7 +447,9 @@ function playKnownSolution() {
 // animating - see stepSolutionBackward.
 function advanceSolutionReplay(stopAtIndex) {
   solutionReplayTimeoutHandle = null;
-  if (solutionReplayState !== 'playing') return; // paused or cancelled since this was scheduled
+  // 'playing' (Play) or 'stepping' (Next) both keep this going - anything else (paused,
+  // cancelled, finished) means whatever scheduled this call is no longer current.
+  if (solutionReplayState !== 'playing' && solutionReplayState !== 'stepping') return;
   const index = solutionMoveIndex;
   try {
     commitMove(knownSolution.winningPath[index]);
@@ -524,7 +528,7 @@ function stepSolutionForward() {
   if (solutionReplayState !== 'paused' || !knownSolution) return;
   const sectionIndex = currentSolutionSectionIndex();
   if (sectionIndex < 0) return;
-  solutionReplayState = 'playing';
+  solutionReplayState = 'stepping'; // not 'playing' - see the comment up top; keeps Play showing "Play"
   updateSolutionTransportUI();
   advanceSolutionReplay(knownSolutionSections[sectionIndex].endIndex);
 }
@@ -601,8 +605,12 @@ function setSolutionHint(el, text) {
 // landing, playKnownSolution's initial paused setup).
 function updateSolutionTransportUI() {
   const playing = solutionReplayState === 'playing';
-  solutionPlayIcon.hidden = playing;
-  solutionPauseIcon.hidden = !playing;
+  // toggleAttribute, not the bare .hidden property - these two are <svg> elements, and
+  // unlike plain HTML elements, SVGElement doesn't reliably support the .hidden IDL
+  // property reflecting onto the actual attribute. toggleAttribute lives on the base
+  // Element interface, so it works identically here.
+  solutionPlayIcon.toggleAttribute('hidden', playing);
+  solutionPauseIcon.toggleAttribute('hidden', !playing);
   const label = playing ? 'Pause' : 'Play';
   solutionPlayPauseButton.querySelector('.label').textContent = label;
   solutionPlayPauseButton.title = label;
@@ -1066,8 +1074,9 @@ function resolveBackId(backSetting, seed) {
   return pool[hashSeedToIndex(seed, pool.length)].id;
 }
 
-// Either the selected real back art, or our own drawn placeholder if "Simple (placeholder)"
-// is selected (or as a safe fallback if something's ever misconfigured).
+// The selected real back art - no longer a selectable option itself, but
+// buildCardBackSvg()'s drawn placeholder stays as a defensive fallback for a corrupted or
+// pre-removal saved back id that backArtPath/findBack can't resolve to anything real.
 function cardBackHtml() {
   const path = backArtPath(resolveBackId(appearance.back, gameState.seed));
   if (!path) return buildCardBackSvg();
@@ -1848,15 +1857,12 @@ function resolveDropColumn(ghostEl, fromColumn, candidateColumns) {
   return best;
 }
 
-// Module-scope (not created fresh per call) so "first touch arms, second confirms" state
-// survives between separate taps on the board while a solution replay is running.
-const boardTouchArmedCancel = createArmedAction(() => flashArmPulse(boardEl), cancelSolutionReplay);
-
 function onBoardPointerDown(event) {
-  if (solutionReplayState !== 'idle') {
-    boardTouchArmedCancel();
-    return; // swallow the touch entirely - a replay is up (playing or paused), not interactive right now
-  }
+  // Deliberately NOT an armed/two-tap affordance like the dialog backdrops below - a couple
+  // of stray taps on the board while watching a replay (easy to do while thinking you're
+  // tapping a transport button) must never be able to cancel it on their own. The only way
+  // out of a replay is an explicit action elsewhere (New Game, Restart, letting it finish).
+  if (solutionReplayState !== 'idle') return; // a replay is up (playing, paused, or stepping) - the board is fully inert
   if (runCompletionAnimating) return; // showing a transient, not-yet-committed board - too brief a window to need the arm/cancel treatment above
 
   const cardEl = event.target.closest('.card');
@@ -2135,15 +2141,11 @@ function onGlobalKeyDown(event) {
   }
 }
 
-// ---- Appearance: face deck, card back, background, and light/dark theme. All are
-// independent choices (any face deck with any back with any background), but picking a
-// theme is also a *shortcut* that re-points the other three at a matching preset in one
-// click - changing any of them afterward overrides just that one piece, not the theme.
-
-const THEME_PRESETS = {
-  light: { faceDeck: 'aiSimplified', back: 'spider-silk', background: 'green-felt' },
-  dark: { faceDeck: 'aiDarkSimplified', back: 'spider-silk-dark', background: 'dark-charcoal' },
-};
+// ---- Appearance: face deck, card back, and background - fully independent choices (any
+// face deck with any back with any background). There used to also be a light/dark "theme"
+// shortcut that re-pointed all three at a matching preset in one click, but with enough real
+// options in each of the three lists now, picking them directly needs no shortcut - removed
+// rather than kept as a fourth, now-redundant way to set the same three things.
 
 function populateAppearanceSelects() {
   for (const deck of FACE_DECKS) {
@@ -2164,7 +2166,6 @@ function populateAppearanceSelects() {
   randomOption.value = RANDOM_BACK_ID;
   randomOption.textContent = 'Random';
   backSelect.appendChild(randomOption);
-  themeSelect.value = appearance.theme;
   backgroundSelect.value = appearance.background;
   faceDeckSelect.value = appearance.faceDeck;
   backSelect.value = appearance.back;
@@ -2175,24 +2176,13 @@ function populateAppearanceSelects() {
 }
 
 // Syncs every appearance choice that's expressed as a root data-attribute (rather than
-// reflowing card art) onto <html> - theme/background colors, which hand is "primary", and
-// whether portrait splits into two rows. Called on load and whenever any of those change.
+// reflowing card art) onto <html> - background colors, which hand is "primary", and whether
+// portrait splits into two rows. Called on load and whenever any of those change.
 function applyRootAttributes() {
-  document.documentElement.dataset.theme = appearance.theme;
   document.documentElement.dataset.background = appearance.background;
   document.documentElement.dataset.handedness = appearance.handedness;
   document.documentElement.dataset.portraitLayout = appearance.portraitSingleRow ? 'single' : 'split';
   timerTextEl.hidden = !appearance.showTimer;
-}
-
-function onThemeChange() {
-  const preset = THEME_PRESETS[themeSelect.value];
-  appearance = { ...appearance, theme: themeSelect.value, ...preset };
-  backgroundSelect.value = appearance.background;
-  faceDeckSelect.value = appearance.faceDeck;
-  backSelect.value = appearance.back;
-  applyRootAttributes();
-  render();
 }
 
 function onBackgroundChange() {
@@ -2523,7 +2513,6 @@ settingsBackdropEl.addEventListener('click', createArmedAction(() => flashArmPul
 undoHotkeyButton.addEventListener('click', () => startListeningForHotkey('undo'));
 hintHotkeyButton.addEventListener('click', () => startListeningForHotkey('hint'));
 window.addEventListener('keydown', onGlobalKeyDown);
-themeSelect.addEventListener('change', onThemeChange);
 backgroundSelect.addEventListener('change', onBackgroundChange);
 faceDeckSelect.addEventListener('change', onFaceDeckChange);
 backSelect.addEventListener('change', onBackChange);
