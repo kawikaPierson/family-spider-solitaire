@@ -150,6 +150,16 @@ html, body {
   font-size: 1rem;
 }
 
+/* Right of Settings in the topBarLeft group - in portrait that's a plain reading-order
+   placement; in landscape it's just wherever the group's own flex-wrap lands it, same as
+   everything else there. font-variant-numeric keeps each digit the same width, so the
+   colon doesn't visibly shift left/right as the seconds tick over e.g. :09 -> :10. */
+.timerText {
+  color: var(--ivory);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 #stockRow {
   position: relative; /* positioning context for #dealLabel, overlaid directly on the stock art below */
   display: flex;

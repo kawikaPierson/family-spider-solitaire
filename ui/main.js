@@ -8,7 +8,12 @@ import { CARD_BACKS, backArtPath } from '../assets/cardArt/backRegistry.js';
 import { buildCardBackSvg } from '../assets/cardArt/cardBack.js';
 import { playSound } from './sound.js';
 
-const DRAG_THRESHOLD_PX = 6;
+// Was 6px - too easy for incidental finger/mouse wobble during an intended tap to get
+// misclassified as a drag, which then resolves its destination purely by screen geometry
+// (resolveDropColumn) rather than the suit-aware scoring a tap-commit uses (pickBestMove) -
+// reported as a 10 landing in a nearby empty "gap" column instead of a valid off-suit spot
+// elsewhere on the board. 15px is closer to common touch-slop conventions.
+const DRAG_THRESHOLD_PX = 15;
 
 // ---- Game session state. The engine itself is stateless; everything here is UI-session bookkeeping. ----
 let gameState = null;
@@ -33,6 +38,7 @@ let appearance = {
   handedness: 'right',
   portraitSingleRow: false, // default: split the portrait tableau into two rows of five
   reducedMotion: false,
+  showTimer: false,
 };
 
 // True if EITHER the OS-level prefers-reduced-motion is set, OR the player has explicitly
@@ -68,6 +74,8 @@ const suitCountSelect = document.getElementById('suitCountSelect');
 const allowEmptyDealCheckbox = document.getElementById('allowEmptyDealCheckbox');
 const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
 const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
+const showTimerCheckbox = document.getElementById('showTimerCheckbox');
+const timerTextEl = document.getElementById('timerText');
 const confirmDialogEl = document.getElementById('confirmDialog');
 const confirmBackdropEl = document.getElementById('confirmBackdrop');
 const confirmMessageEl = document.getElementById('confirmMessage');
@@ -164,7 +172,7 @@ const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
 
 function persistGameSession() {
   try {
-    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history }));
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history, elapsedSeconds }));
   } catch {
     // Same silent-fail reasoning as loadSavedDefaults above - resuming next time just won't
     // be possible.
@@ -224,6 +232,8 @@ async function startNewGame({ skipConfirm = false } = {}) {
   gameState = createGame(randomSeed(), currentRuleSelections());
   history = [];
   suppressStuckPrompt = false;
+  stopTimerTick();
+  elapsedSeconds = 0;
   animateInitialDeal();
 }
 
@@ -234,6 +244,8 @@ async function restartGame() {
   gameState = createGame(gameState.seed, gameState.rules);
   history = [];
   suppressStuckPrompt = false;
+  stopTimerTick();
+  elapsedSeconds = 0;
   animateInitialDeal();
 }
 
@@ -639,12 +651,57 @@ function buildCardElement(card, column, cardIndex) {
   return el;
 }
 
+// ---- Elapsed-time timer for the current deal - tracked independently of gameState/history
+// (so undo never rewinds it), persisted alongside the game session so it resumes from the
+// same total next time rather than running on wall-clock time while the app was closed. ----
+let elapsedSeconds = 0;
+let timerIntervalHandle = null;
+
+function formatElapsed(totalSeconds) {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+function renderTimerText() {
+  timerTextEl.textContent = formatElapsed(elapsedSeconds);
+}
+
+function stopTimerTick() {
+  if (!timerIntervalHandle) return;
+  clearInterval(timerIntervalHandle);
+  timerIntervalHandle = null;
+}
+
+// Ticks once a second while the tab is actually visible and there's an unfinished game to
+// time - pausing (rather than trying to catch up afterward) whenever the tab is hidden or
+// the deal's already won, so the total only ever reflects time actually spent looking at an
+// unfinished game, not wall-clock time while the app was closed or backgrounded. Runs
+// regardless of whether the timer is currently displayed - see onShowTimerChange.
+function maybeStartTimerTick() {
+  if (timerIntervalHandle || !gameState || isWon(gameState) || document.visibilityState !== 'visible') return;
+  timerIntervalHandle = setInterval(() => {
+    elapsedSeconds += 1;
+    renderTimerText();
+    persistGameSession();
+  }, 1000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') maybeStartTimerTick();
+  else stopTimerTick();
+});
+
 function render() {
   renderBoard();
   renderStock();
   renderCompletedRow();
   const isStuck = renderStatus();
   undoButton.disabled = history.length === 0;
+  renderTimerText();
+  if (isWon(gameState)) stopTimerTick(); else maybeStartTimerTick();
   persistGameSession();
   if (isStuck) maybeOfferNewDeal();
 }
@@ -1419,6 +1476,7 @@ function populateAppearanceSelects() {
   handednessSelect.value = appearance.handedness;
   portraitSingleRowCheckbox.checked = appearance.portraitSingleRow;
   reducedMotionCheckbox.checked = appearance.reducedMotion;
+  showTimerCheckbox.checked = appearance.showTimer;
 }
 
 // Syncs every appearance choice that's expressed as a root data-attribute (rather than
@@ -1429,6 +1487,7 @@ function applyRootAttributes() {
   document.documentElement.dataset.background = appearance.background;
   document.documentElement.dataset.handedness = appearance.handedness;
   document.documentElement.dataset.portraitLayout = appearance.portraitSingleRow ? 'single' : 'split';
+  timerTextEl.hidden = !appearance.showTimer;
 }
 
 function onThemeChange() {
@@ -1469,6 +1528,14 @@ function onPortraitSingleRowChange() {
 
 function onReducedMotionChange() {
   appearance = { ...appearance, reducedMotion: reducedMotionCheckbox.checked };
+}
+
+// Only controls whether the timer is DISPLAYED - the elapsed count itself (see
+// maybeStartTimerTick below) keeps running regardless, so turning this on mid-game shows an
+// already-accurate total rather than starting over from 0:00.
+function onShowTimerChange() {
+  appearance = { ...appearance, showTimer: showTimerCheckbox.checked };
+  applyRootAttributes();
 }
 
 // ---- Install & offline (PWA) ----
@@ -1766,6 +1833,7 @@ handednessSelect.addEventListener('change', onHandednessChange);
 allowEmptyDealCheckbox.addEventListener('change', onAllowEmptyDealChange);
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
+showTimerCheckbox.addEventListener('change', onShowTimerChange);
 saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
 installButton.addEventListener('click', onInstallButtonClick);
 installInfoCloseButton.addEventListener('click', closeInstallInfo);
@@ -1794,13 +1862,55 @@ if (savedDefaults) applySavedDefaults(savedDefaults);
 populateAppearanceSelects();
 applyRootAttributes();
 
-const savedSession = loadSavedGameSession();
-if (savedSession) {
-  // Resume exactly where play left off - no fresh deal, no animation, undo stack intact.
-  gameState = savedSession.gameState;
-  history = savedSession.history;
+// ---- Temporary debug scenarios (?debugScenario=<name> in the URL) - hand-crafted boards for
+// reproducing a specific reported interaction without hunting for it in a real shuffled deal.
+// Throwaway dev aid, not a real feature - fine to delete once no longer needed. ----
+function buildDebugScenario(name) {
+  if (name !== 'offsuit') return null;
+  const card = (id, rank, suit) => ({ id, rank, suit, faceUp: true });
+  // Column 0: pick up the 10 of hearts. Column 1: the empty "gap" sitting geometrically
+  // between the source and the off-suit landing spot - exactly the layout reported to cause
+  // a misclassified micro-drag to land in the gap instead of on the jack of diamonds.
+  // Column 2: off-suit landing (jack of diamonds). Column 3: same-suit landing (jack of
+  // hearts), included too so the same-suit > off-suit > empty tiering can all be compared.
+  const columns = [
+    [card(0, 10, 'hearts')],
+    [],
+    [card(1, 11, 'diamonds')],
+    [card(2, 11, 'hearts')],
+    [card(3, 5, 'spades')],
+    [card(4, 7, 'clubs')],
+    [card(5, 3, 'diamonds')],
+    [card(6, 9, 'spades')],
+    [card(7, 6, 'clubs')],
+    [card(8, 4, 'hearts')],
+  ];
+  return {
+    version: GAME_STATE_VERSION,
+    seed: 'debug-offsuit-vs-empty',
+    rules: { suitCount: 4, allowDealOnEmptyColumn: true },
+    columns,
+    stock: [],
+    completedRuns: [],
+  };
+}
+
+const debugScenario = buildDebugScenario(new URLSearchParams(location.search).get('debugScenario'));
+if (debugScenario) {
+  gameState = debugScenario;
+  history = [];
+  elapsedSeconds = 0;
   render();
 } else {
-  startNewGame();
+  const savedSession = loadSavedGameSession();
+  if (savedSession) {
+    // Resume exactly where play left off - no fresh deal, no animation, undo stack intact.
+    gameState = savedSession.gameState;
+    history = savedSession.history;
+    elapsedSeconds = Number(savedSession.elapsedSeconds) || 0; // optional field - absent in sessions saved before the timer existed
+    render();
+  } else {
+    startNewGame();
+  }
 }
 registerServiceWorker();

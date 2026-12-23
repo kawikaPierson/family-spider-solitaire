@@ -29,6 +29,7 @@
       <button id="newGameButton">New Game</button>
       <button id="restartButton">Restart</button>
       <button id="settingsButton" aria-haspopup="true" aria-expanded="false">Settings</button>
+      <span id="timerText" class="timerText" hidden>0:00</span>
     </div>
     <div class="topBarGroup topBarCenter">
       <div id="stockRow">
@@ -117,6 +118,10 @@
 
     <section class="checkboxSection">
       <h3>Options</h3>
+      <label class="checkboxRow">
+        <input type="checkbox" id="showTimerCheckbox" class="bigCheckbox">
+        Show timer
+      </label>
       <label class="checkboxRow">
         <input type="checkbox" id="portraitSingleRowCheckbox" class="bigCheckbox">
         In portrait mode, only use one row
