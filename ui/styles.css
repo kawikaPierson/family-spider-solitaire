@@ -36,6 +36,14 @@
 
 html, body {
   margin: 0;
+  /* Reserves the vertical scrollbar's space permanently, rather than letting the page's
+     available width change depending on whether one happens to be showing right now. On
+     Windows (unlike macOS/iOS, which use overlay scrollbars that take no layout space), a
+     classic scrollbar steals real width when it appears - and since every card's size is
+     computed live from the board's measured width (applyDynamicOverlap in main.js), that
+     steal would shrink EVERY card on the board, uniformly, the instant a tall stack pushed
+     the page even slightly past the viewport height and a scrollbar appeared. */
+  scrollbar-gutter: stable;
   height: 100%;
   background: var(--felt-dark);
   color: var(--ivory);
