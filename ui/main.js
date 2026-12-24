@@ -1599,7 +1599,7 @@ function isPeekableCard(cardEl, columnIndex, cardIndex) {
 // The gap a card of this type would get at full, uncompressed default spacing (the same
 // fractions computeColumnSteps falls back from, not whatever compressed value it actually
 // landed on) - this is what "a few cards on the stack" spacing looks like.
-const PEEK_EXPANSION_FACTOR = 0.9; // how much of the way to the full, uncompressed default gap a peek actually opens to - full felt like more reveal than needed
+const PEEK_EXPANSION_FACTOR = 1; // how much of the way to the full, uncompressed default gap a peek actually opens to
 
 function defaultOverlapMarginTopPx(cardEl, faceUp) {
   // Measured from the .column's own box, not cardEl's - same reference applyDynamicOverlap

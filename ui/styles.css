@@ -376,6 +376,22 @@ html, body {
   filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 
+/* Portrait is where the gap-squeeze above and the 10% card enlargement push cards closest
+   together (near-zero gaps, cards overflowing their own column), so the shadow's blur is
+   what ends up bleeding onto a neighboring card - landscape and the two-row split layout
+   have more breathing room and keep the full-size shadow. Smaller blur radius only, same
+   offset/color/opacity, so it's still clearly the same shadow, just tighter to the card. */
+@media (orientation: portrait) {
+  .card .cardArt,
+  .card .cardBackArt,
+  .card svg {
+    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
+  }
+  .card.notMovable .cardArt {
+    filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
+  }
+}
+
 /* Every tableau card (face-up and face-down alike) reads 10% bigger than its actual grid
    slot. Scoped to .column specifically so it doesn't also apply inside .dragGhost (which has
    its own, separate 1.04 lift) or #stock (always face-down anyway). z-index lifts each card

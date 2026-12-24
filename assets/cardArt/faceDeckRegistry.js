@@ -46,7 +46,7 @@ export const FACE_DECKS = [
   },
   {
     id: 'aiDarkSimplifiedLarge',
-    label: 'Dark large',
+    label: 'Dark Large',
     theme: 'dark',
     baseDir: 'assets/cardArt/darkSimplifiedDeckLarge',
     filename: rankSuitFilename,
