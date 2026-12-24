@@ -20,6 +20,22 @@ import { SOUND_PATHS } from '../ui/sound.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 
+// Text file types among the precached set (svg is XML, so it's text too) - these are the
+// ones git's core.autocrlf can check out with CRLF line endings on Windows even though the
+// committed blob (and a Linux CI runner's checkout) is LF, which otherwise makes the content
+// hash below non-deterministic across platforms: the exact same commit produces a different
+// PRECACHE_VERSION/BUILD_ID depending on which OS generated it. Normalizing to LF before
+// hashing these (binary types below are read as raw bytes, untouched) makes the hash depend
+// only on the actual logical content, not on whichever line-ending convention checked it out.
+const TEXT_EXTENSIONS = new Set(['.js', '.css', '.html', '.svg', '.json', '.webmanifest']);
+
+function readForHashing(absPath) {
+  if (TEXT_EXTENSIONS.has(path.extname(absPath))) {
+    return readFileSync(absPath, 'utf8').replace(/\r\n/g, '\n');
+  }
+  return readFileSync(absPath);
+}
+
 const RANKS = Array.from({ length: 13 }, (_, i) => i + 1);
 const SUITS = ['spades', 'hearts', 'diamonds', 'clubs'];
 
@@ -99,9 +115,9 @@ const hash = createHash('sha256');
 for (const url of sorted) {
   if (url === 'sw-precache-manifest.js') continue; // this script's own output - hashing it would be circular
   const relPath = url === './' ? 'index.html' : url;
-  hash.update(readFileSync(path.join(root, relPath)));
+  hash.update(readForHashing(path.join(root, relPath)));
 }
-hash.update(swSource.replace(BUILD_ID_PATTERN, "const BUILD_ID = '';"));
+hash.update(swSource.replace(BUILD_ID_PATTERN, "const BUILD_ID = '';").replace(/\r\n/g, '\n'));
 const version = hash.digest('hex').slice(0, 16);
 
 writeFileSync(swPath, swSource.replace(BUILD_ID_PATTERN, `const BUILD_ID = '${version}';`));

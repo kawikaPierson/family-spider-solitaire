@@ -432,6 +432,28 @@ html, body {
   }
 }
 
+/* Desktop (mouse/trackpad - not a touchscreen) gets the richer drop-shadow back instead of
+   the box-shadow above. That swap to box-shadow was specifically to spare WebKit (every iOS
+   browser) the cost of compositing ~104 per-element `filter` layers at once - a concern that
+   doesn't apply to a desktop GPU, where drop-shadow also just reads better: it hugs the art's
+   own actual silhouette rather than always being a flat rounded rect regardless of what's
+   actually drawn, which was looking noticeably worse blown up on a large, high-res monitor. */
+@media (hover: hover) and (pointer: fine) {
+  .card .cardArt,
+  .card .cardBackArt,
+  .card svg {
+    box-shadow: none;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  }
+  .card.notMovable .cardArt {
+    filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  }
+  .dragGhost {
+    box-shadow: none;
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.6));
+  }
+}
+
 /* Every tableau card (face-up and face-down alike) reads 10% bigger than its actual grid
    slot. Scoped to .column specifically so it doesn't also apply inside .dragGhost (which has
    its own, separate 1.04 lift) or #stock (always face-down anyway). z-index lifts each card
