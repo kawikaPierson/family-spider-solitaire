@@ -362,6 +362,13 @@ html, body {
   aspect-ratio: 200 / 280;
   border-radius: 10px;
   cursor: grab;
+  /* Different decks have different native aspect ratios (the newer sets are 110x172,
+     narrower than this fixed 200:280 slot) - the art below sizes itself to a fixed
+     percentage of this box (see cardFaceHtml/faceDeckArtWidthPercent), so centering it here
+     is what keeps it placed in the middle of the slot instead of pinned to one corner. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .card .cardArt,
@@ -370,19 +377,46 @@ html, body {
   width: 100%;
   height: 100%;
   display: block;
-  /* Different decks have different native aspect ratios (the newer sets are 110x172,
-     narrower than this box's fixed 200:280) - contain instead of stretching keeps every
-     deck's proportions correct, just letterboxed slightly within the same card slot. */
-  object-fit: contain;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
   pointer-events: none;
+  /* Same radius as .card itself above - border-radius clips a replaced element's own
+     painted content (an <img>, or this inline <svg> fallback) directly, no overflow:hidden
+     needed, so the art's own square corners get rounded off to match the card shape, and
+     the box-shadow below (which follows this element's box, corners included) reads as one
+     continuous rounded-rect shadow instead of a rounded shadow around square art corners. */
+  border-radius: 10px;
+  /* On the art's own sized box, not the outer 200:280 slot above - a deck narrower than
+     that slot (see the comment above) would otherwise leave the shadow sitting out at the
+     slot's edge with a visible gap before the actual art starts. Was filter: drop-shadow(...)
+     - WebKit (every iOS browser) composites many per-element `filter` layers much worse than
+     `box-shadow`, especially with up to ~104 of them on screen at once and several animating
+     via transform at a time (drag, the deal/travel animations) - a likely contributor to
+     iOS-specific heat reports. */
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* Narrower decks (see faceDeckRegistry.js/cardFaceHtml) override this per element with a
+   fixed percentage width, computed once from that deck's own ratio relative to this box's
+   200:280 - see cardFaceHtml. Deliberately a plain percentage, NOT aspect-ratio or
+   width:auto: both of those let an <img>'s own natural/intrinsic ratio override the
+   declared one once the browser has read it off the image, which for a freshly re-created
+   element (every move rebuilds the whole board) meant every card got laid out TWICE - once
+   at this box's full 100% width, then relaid-out and repainted again a moment later to the
+   image's real narrower ratio. That second pass is what was showing as the art "popping in"
+   after its own box/shadow. A width PERCENTAGE is never reconsidered against intrinsic size -
+   it's resolved once, from these numbers alone, with nothing left to correct later. */
+.card .cardBackArt {
+  /* Every real back design (assets/cardArt/backs/*.svg) shares this one native 110:172
+     ratio - no per-deck lookup needed here the way cardFaceHtml needs one for faces below.
+     100 * (110/172) / (200/280). */
+  width: 89.535%;
 }
 
 /* A face-up card that isn't currently part of a movable run (the suited descending
    sequence breaks above it) reads as dimmer/grayer than the portion that can actually be
-   picked up - same drop-shadow, just darker and a little desaturated. */
+   picked up - the art's own box-shadow (above) is intentionally left alone here, same as
+   it was never part of this filter chain's own drop-shadow component either. */
 .card.notMovable .cardArt {
-  filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+  filter: brightness(0.69) saturate(0.7);
 }
 
 /* Portrait is where the gap-squeeze above and the 10% card enlargement push cards closest
@@ -394,10 +428,7 @@ html, body {
   .card .cardArt,
   .card .cardBackArt,
   .card svg {
-    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
-  }
-  .card.notMovable .cardArt {
-    filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
+    box-shadow: 0 2px 2px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -440,7 +471,9 @@ html, body {
   z-index: 50;
   pointer-events: none;
   transform: scale(1.04);
-  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.6));
+  /* Same box-shadow-over-filter reasoning as .card above - this one's dragged for the
+     whole gesture, so it's worth the same swap even though there's only ever one at a time. */
+  box-shadow: 0 8px 14px rgba(0, 0, 0, 0.6);
 }
 
 .dragGhost .card { cursor: grabbing; }

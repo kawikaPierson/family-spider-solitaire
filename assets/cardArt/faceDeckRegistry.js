@@ -22,6 +22,7 @@ export const FACE_DECKS = [
     theme: 'light',
     baseDir: 'assets/cardArt/simplifiedDeck',
     filename: rankSuitFilename,
+    artSize: { w: 110, h: 172 },
   },
   {
     id: 'aiSimplifiedLarge',
@@ -29,6 +30,7 @@ export const FACE_DECKS = [
     theme: 'light',
     baseDir: 'assets/cardArt/simplifiedDeckLarge',
     filename: rankSuitFilename,
+    artSize: { w: 110, h: 172 },
   },
   {
     id: 'aiClassic',
@@ -36,6 +38,7 @@ export const FACE_DECKS = [
     theme: 'light',
     baseDir: 'assets/cardArt/vectorDeck',
     filename: rankSuitFilename,
+    artSize: { w: 110, h: 172 },
   },
   {
     id: 'aiDarkSimplified',
@@ -43,6 +46,7 @@ export const FACE_DECKS = [
     theme: 'dark',
     baseDir: 'assets/cardArt/darkSimplifiedDeck',
     filename: rankSuitFilename,
+    artSize: { w: 110, h: 172 },
   },
   {
     id: 'aiDarkSimplifiedLarge',
@@ -50,6 +54,7 @@ export const FACE_DECKS = [
     theme: 'dark',
     baseDir: 'assets/cardArt/darkSimplifiedDeckLarge',
     filename: rankSuitFilename,
+    artSize: { w: 110, h: 172 },
   },
   {
     id: 'aiDarkClassic',
@@ -57,6 +62,7 @@ export const FACE_DECKS = [
     theme: 'dark',
     baseDir: 'assets/cardArt/darkVectorDeck',
     filename: rankSuitFilename,
+    artSize: { w: 110, h: 172 },
   },
   {
     id: 'classicFaces',
@@ -64,6 +70,11 @@ export const FACE_DECKS = [
     theme: 'light',
     baseDir: 'assets/cardArt/classicDeck',
     filename: classicFacesDeckFilename,
+    // This deck's own SVGs use a different native viewBox than every other deck's uniform
+    // 110x172 - kept exact rather than rounded, since this feeds the fixed width percentage
+    // that sizes the card's own shadow/corners (see ui/styles.css's .card .cardArt rule and
+    // cardFaceHtml/faceDeckArtWidthPercent below).
+    artSize: { w: 167.0869141, h: 242.6669922 },
   },
 ];
 
@@ -75,4 +86,20 @@ export function findFaceDeck(id) {
 export function cardArtPath(deckId, rank, suit) {
   const deck = findFaceDeck(deckId);
   return `${deck.baseDir}/${deck.filename(rank, suit)}`;
+}
+
+// The card slot itself (ui/styles.css's .card) is a fixed 200:280 box.
+const CARD_SLOT_RATIO = 200 / 280;
+
+// This deck's own art width, as a fixed percentage of the (height-filling) card slot - e.g.
+// 110x172 art inside a 200:280 slot comes out to ~89.5%. Used by ui/main.js's cardFaceHtml
+// as a plain `width: X%` inline style, DELIBERATELY not a CSS aspect-ratio or width:auto -
+// both of those let a loaded image's own intrinsic ratio override the declared one once the
+// browser reads it off the image, which for a freshly re-created <img> (every move rebuilds
+// the whole board) meant the art would lay out once at a placeholder size and then relayout/
+// repaint again a moment later to its real size - visible as the art "popping in" after its
+// own box/shadow. A plain percentage has nothing left to reconsider once resolved.
+export function faceDeckArtWidthPercent(deckId) {
+  const { w, h } = findFaceDeck(deckId).artSize;
+  return (((w / h) / CARD_SLOT_RATIO) * 100).toFixed(3);
 }

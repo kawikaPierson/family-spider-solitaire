@@ -3,17 +3,19 @@
 // moves. All game-session bookkeeping that ISN'T part of the rules themselves - undo
 // history, drag state, hotkeys - lives here, not in the engine.
 import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart, GAME_STATE_VERSION, CARDS_PER_SUIT } from '../engine/spiderEngine.js';
-import { FACE_DECKS, cardArtPath } from '../assets/cardArt/faceDeckRegistry.js';
+import { FACE_DECKS, cardArtPath, faceDeckArtWidthPercent } from '../assets/cardArt/faceDeckRegistry.js';
 import { CARD_BACKS, backArtPath, randomizableBacks } from '../assets/cardArt/backRegistry.js';
 import { buildCardBackSvg } from '../assets/cardArt/cardBack.js';
 import { playSound, playRandomSound } from './sound.js';
 import {
   pickDealForDifficulty,
-  ensureReplenishing,
+  setDifficultyMode,
   initializeDifficultyPools,
   recordDifficultyOutcome,
   adjustedSliderValue,
+  getReplenishStatus,
 } from './solvableDealManager.js';
+import { getPoolStats } from '../engine/difficultyDealCache.js';
 import { hasProductiveMoveAvailable } from '../engine/progressCheck.js';
 import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js';
 
@@ -119,6 +121,7 @@ const difficultySliderRow = document.getElementById('difficultySliderRow');
 const difficultySlider = document.getElementById('difficultySlider');
 const difficultyDecreaseButton = document.getElementById('difficultyDecreaseButton');
 const difficultyIncreaseButton = document.getElementById('difficultyIncreaseButton');
+const difficultyDebugCheckbox = document.getElementById('difficultyDebugCheckbox');
 const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
 const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
 const showTimerCheckbox = document.getElementById('showTimerCheckbox');
@@ -231,13 +234,33 @@ function saveCurrentAsDefault() {
 // resumes exactly where play left off, Undo included, instead of silently discarding it and
 // dealing a new one. ----
 const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
+// The clock lives under its own key, deliberately NOT inside the blob above - that blob
+// carries the full undo history, so rewriting it on every tick would mean re-serializing
+// every past board in the game just to record one more second. See persistElapsedSeconds/
+// maybeStartTimerTick for how often this actually gets written, and loadSavedGameSession for
+// how a mismatched seed (an old game's clock next to a newer game's position) gets ignored
+// instead of carried over.
+const ELAPSED_STORAGE_KEY = 'spiderSolitaire.elapsedSeconds.v1';
 
+// Full save: current position, the whole undo stack, and the known solution (if any) - called
+// after every committed move, deal, undo, restart, new game, and rule change (anywhere render()
+// already runs). Deliberately excludes elapsedSeconds; see ELAPSED_STORAGE_KEY above.
 function persistGameSession() {
   try {
-    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history, elapsedSeconds, knownSolution }));
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history, knownSolution }));
   } catch {
     // Same silent-fail reasoning as loadSavedDefaults above - resuming next time just won't
     // be possible.
+  }
+}
+
+// Tagged with the CURRENT game's own seed, so a value left over from a previous deal is
+// never mistaken for this one's elapsed time - see loadSavedGameSession's seed check below.
+function persistElapsedSeconds() {
+  try {
+    localStorage.setItem(ELAPSED_STORAGE_KEY, JSON.stringify({ seed: gameState?.seed ?? null, elapsedSeconds }));
+  } catch {
+    // Same silent-fail reasoning as elsewhere - resuming just won't recover the exact count.
   }
 }
 
@@ -255,6 +278,18 @@ function loadSavedGameSession() {
     // Lenient, unlike the checks above - a malformed/missing knownSolution just means no
     // solution to show if the player gets stuck, not a reason to discard the whole session.
     if (!Array.isArray(saved.knownSolution?.winningPath)) saved.knownSolution = null;
+    saved.elapsedSeconds = 0;
+    try {
+      const rawElapsed = localStorage.getItem(ELAPSED_STORAGE_KEY);
+      const elapsed = rawElapsed ? JSON.parse(rawElapsed) : null;
+      // Only trust it for THIS exact deal - otherwise a stale clock from whatever game was
+      // playing before this one would silently carry over onto this one's fresh position.
+      if (elapsed && elapsed.seed === saved.gameState.seed && Number.isFinite(elapsed.elapsedSeconds)) {
+        saved.elapsedSeconds = elapsed.elapsedSeconds;
+      }
+    } catch {
+      // Corrupt elapsed-time entry - the position itself still resumes fine, just at 0:00.
+    }
     return saved;
   } catch {
     return null;
@@ -286,12 +321,87 @@ function onAllowEmptyDealChange() {
   render();
 }
 
-// Only affects which deal New Game picks next, not the game already in progress - turning
-// it on immediately kicks off background filling instead of waiting for the next New Game.
+// Only affects which deal New Game picks next, not the game already in progress. Turning it
+// off stops the background worker outright (see setDifficultyMode); turning it on doesn't
+// eagerly search anything itself - the next New Game's pickDealForDifficulty call is what
+// actually discovers whether anything needs replacing.
 function onDifficultyEnabledChange() {
   difficultyEnabled = difficultyEnabledCheckbox.checked;
   difficultySliderRow.hidden = !difficultyEnabled;
-  if (difficultyEnabled) ensureReplenishing();
+  setDifficultyMode(difficultyEnabled);
+}
+
+// ---- Difficulty pool debug overlay (Settings checkbox, or ?diffDebug=1 for a quick link) -
+// pure introspection of engine/difficultyDealCache.js's pools/baseline and
+// solvableDealManager.js's own live scheduling state (see getPoolStats/getReplenishStatus) -
+// toggling this never changes what the background worker actually does, same as the old
+// live-trainer debug overlay this one's modeled on (see Reference/Examples/
+// Spider_Live_Trainer for that one's own fuller design). ----
+let difficultyDebugFlag = new URLSearchParams(location.search).get('diffDebug') === '1';
+let difficultyDebugEl = null;
+let difficultyDebugIntervalHandle = null;
+
+function ensureDifficultyDebugOverlay() {
+  if (difficultyDebugEl) return difficultyDebugEl;
+  const el = document.createElement('pre');
+  el.id = 'difficultyDebugOverlay';
+  Object.assign(el.style, {
+    position: 'fixed', top: '0', left: '0', zIndex: '9999',
+    margin: '0', padding: '0.5rem 0.75rem',
+    maxWidth: '48ch', maxHeight: '100vh', overflowY: 'auto', overflowX: 'hidden',
+    background: 'rgba(0, 0, 0, 0.7)', color: '#9fd3e3',
+    font: '11px/1.4 ui-monospace, Menlo, Consolas, monospace',
+    whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+    pointerEvents: 'none', // just a readout - never blocks interacting with the board under it
+  });
+  document.body.appendChild(el);
+  difficultyDebugEl = el;
+  return el;
+}
+
+function formatBand(label, band) {
+  return band.excluded ? `${label} excluded` : `${label} ${band.count}/${band.target}`;
+}
+
+function renderDifficultyDebugOverlay() {
+  ensureDifficultyDebugOverlay();
+  const stats = getPoolStats();
+  const status = getReplenishStatus();
+  const lines = [
+    'DIFFICULTY POOL DEBUG',
+    `mode: ${status.difficultyModeOn ? 'on' : 'off'}   baseline: ${stats.hasBaseline ? 'recorded' : 'none yet (fallback floor)'}`,
+    '',
+  ];
+  lines.push(status.currentAsk
+    ? `asking: suit=${status.currentAsk.suitCount}  slider=${status.currentAsk.sliderValue}  (band ${Math.min(3, Math.floor(status.currentAsk.sliderValue / 25))})`
+    : 'asking: nothing yet - no New Game taken under difficulty mode this session');
+  if (status.searching) {
+    lines.push(`worker: searching suit=${status.searching.suitCount}  (${(status.searching.elapsedMs / 1000).toFixed(1)}s so far)`);
+  } else if (status.cooldownMsRemaining != null) {
+    lines.push(`worker: cooling down - ${(status.cooldownMsRemaining / 1000).toFixed(1)}s until next check`);
+  } else {
+    lines.push('worker: idle');
+  }
+  lines.push('');
+  for (const suitCount of [1, 2, 4]) {
+    const s = stats.suitCounts[suitCount];
+    lines.push(`suit ${suitCount}  ${s.verifiedBands.map((b, i) => formatBand(`b${i}`, b)).join('  ')}`);
+    lines.push(`        unverified ${s.unverified.excluded ? 'excluded' : `${s.unverified.count}/${s.unverified.target}`}`);
+  }
+  difficultyDebugEl.textContent = lines.join('\n');
+}
+
+function onDifficultyDebugChange() {
+  difficultyDebugFlag = difficultyDebugCheckbox.checked;
+  if (!difficultyDebugFlag) {
+    if (difficultyDebugIntervalHandle) clearInterval(difficultyDebugIntervalHandle);
+    difficultyDebugIntervalHandle = null;
+    difficultyDebugEl?.remove();
+    difficultyDebugEl = null;
+    return;
+  }
+  renderDifficultyDebugOverlay();
+  difficultyDebugIntervalHandle = setInterval(renderDifficultyDebugOverlay, 500);
 }
 
 // Interpolates #rrggbb hex colors in plain RGB space - good enough for this one UI accent,
@@ -1066,7 +1176,11 @@ function pickBestMove(state, candidateMoves) {
 
 function cardFaceHtml(card) {
   const path = cardArtPath(appearance.faceDeck, card.rank, card.suit);
-  return `<img class="cardArt" src="${path}" alt="${card.rank} of ${card.suit}" draggable="false" />`;
+  // Fixed width percentage from the deck's own art proportions (not every deck shares one -
+  // see faceDeckRegistry.js), NOT a CSS aspect-ratio/width:auto - see styles.css for why
+  // that distinction is what was causing the art to visibly pop in after its own box/shadow.
+  const widthPercent = faceDeckArtWidthPercent(appearance.faceDeck);
+  return `<img class="cardArt" src="${path}" alt="${card.rank} of ${card.suit}" draggable="false" style="width: ${widthPercent}%" />`;
 }
 
 const RANDOM_BACK_ID = 'random'; // the Settings dropdown's sentinel value - see resolveBackId below
@@ -1151,18 +1265,28 @@ function stopTimerTick() {
 // the deal's already won, so the total only ever reflects time actually spent looking at an
 // unfinished game, not wall-clock time while the app was closed or backgrounded. Runs
 // regardless of whether the timer is currently displayed - see onShowTimerChange.
+// How often the clock itself gets written to disk while ticking - every 1s would mean
+// 3600 localStorage writes an hour just to track time passing; losing up to this many
+// seconds off the clock on an abrupt close (tab killed, battery dies) is a fine trade for
+// that. The visible timerText still updates every second regardless - see renderTimerText
+// below - only the disk write is throttled.
+const ELAPSED_PERSIST_INTERVAL_S = 20;
+
 function maybeStartTimerTick() {
   if (timerIntervalHandle || !gameState || isWon(gameState) || document.visibilityState !== 'visible') return;
   timerIntervalHandle = setInterval(() => {
     elapsedSeconds += 1;
     renderTimerText();
-    persistGameSession();
+    if (elapsedSeconds % ELAPSED_PERSIST_INTERVAL_S === 0) persistElapsedSeconds();
   }, 1000);
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') maybeStartTimerTick();
-  else stopTimerTick();
+  else {
+    stopTimerTick();
+    persistElapsedSeconds(); // capture whatever's accrued right now, rather than waiting for the next periodic tick that won't come while hidden
+  }
 });
 
 function render() {
@@ -2574,6 +2698,8 @@ difficultyEnabledCheckbox.addEventListener('change', onDifficultyEnabledChange);
 difficultySlider.addEventListener('input', onDifficultySliderChange);
 difficultyDecreaseButton.addEventListener('click', () => nudgeDifficultySlider(-1));
 difficultyIncreaseButton.addEventListener('click', () => nudgeDifficultySlider(1));
+difficultyDebugCheckbox.addEventListener('change', onDifficultyDebugChange);
+difficultyDebugCheckbox.checked = difficultyDebugFlag; // reflects ?diffDebug=1; never saved/restored otherwise
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
 showTimerCheckbox.addEventListener('change', onShowTimerChange);
@@ -2605,10 +2731,16 @@ if (savedDefaults) applySavedDefaults(savedDefaults);
 else updateDifficultySliderFill(); // applySavedDefaults does this itself when there's something to load
 populateAppearanceSelects();
 applyRootAttributes();
-// Seeds the difficulty pools from the bundled starter catalog on a brand-new install, then
-// keeps them warm even before the player ever opens Settings and flips the option on, so the
-// first time they do, a deal is already likely to be ready.
+// Syncs the manager's own on/off flag with whatever difficultyEnabled just came out of
+// applySavedDefaults (or the hardcoded default, on a fresh install) - otherwise a saved
+// "on" from a previous session would leave the manager thinking it's off until the player
+// next touches the checkbox.
+setDifficultyMode(difficultyEnabled);
+// Seeds the difficulty pools from the bundled starter catalog on a brand-new install - the
+// one-time baseline everything else measures "has this been used up" against. Doesn't
+// search for anything itself; see solvableDealManager.js's own demand-driven replenishment.
 initializeDifficultyPools();
+if (difficultyDebugFlag) onDifficultyDebugChange(); // ?diffDebug=1 - the checkbox's own 'change' listener above only fires on an actual click
 
 // ---- Temporary debug scenarios (?debugScenario=<name> in the URL) - hand-crafted boards for
 // reproducing a specific reported interaction without hunting for it in a real shuffled deal.
@@ -2670,7 +2802,7 @@ if (debugScenarioName === 'showSolution') {
     // Resume exactly where play left off - no fresh deal, no animation, undo stack intact.
     gameState = savedSession.gameState;
     history = savedSession.history;
-    elapsedSeconds = Number(savedSession.elapsedSeconds) || 0; // optional field - absent in sessions saved before the timer existed
+    elapsedSeconds = Number(savedSession.elapsedSeconds) || 0; // already resolved against the saved clock's own seed check - see loadSavedGameSession
     knownSolution = savedSession.knownSolution ?? null; // same - absent in sessions saved before this feature existed
     render();
   } else {

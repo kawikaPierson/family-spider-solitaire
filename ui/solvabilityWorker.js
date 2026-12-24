@@ -19,9 +19,18 @@ function randomSeed() {
 self.onmessage = (event) => {
   const { type, suitCount } = event.data ?? {};
   if (type !== 'fill') return;
-  const seed = randomSeed(); // deck shuffle seed (string) - spiderEngine's own seededShuffle
-  const dealSeed = Math.floor(Math.random() * 1e9); // the search's own branch-order RNG seed (integer)
-  const root = createGame(seed, GENERATION_RULES(suitCount));
-  const result = screenStrategicComplexity(adapterEngine, root, { dealSeed, suitCount });
-  self.postMessage({ type: 'result', suitCount, seed, result });
+  try {
+    const seed = randomSeed(); // deck shuffle seed (string) - spiderEngine's own seededShuffle
+    const dealSeed = Math.floor(Math.random() * 1e9); // the search's own branch-order RNG seed (integer)
+    const root = createGame(seed, GENERATION_RULES(suitCount));
+    const result = screenStrategicComplexity(adapterEngine, root, { dealSeed, suitCount });
+    self.postMessage({ type: 'result', suitCount, seed, result });
+  } catch (err) {
+    // Surfaces whatever actually went wrong (e.g. a stack overflow deep in the DFS) as a
+    // structured message the main thread can log in full, rather than this just showing up
+    // as an opaque worker 'error' event with no real detail - see solvableDealManager.js's
+    // own 'error' listener, which is the other half of this (an error event is what fires
+    // if the worker dies in a way that never even reaches this catch, e.g. an actual OOM).
+    self.postMessage({ type: 'crash', suitCount, message: String(err?.message ?? err), stack: err?.stack ?? null });
+  }
 };
