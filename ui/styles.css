@@ -323,8 +323,17 @@ html, body {
 @media (orientation: portrait) {
   :root[data-portrait-layout="split"] #board {
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: clamp(1px, 0.5vw, 5px);
-    row-gap: clamp(3px, 1.25vh, 10px);
+    /* 25% more than the base clamp(1px, 0.5vw, 5px)/clamp(3px, 1.25vh, 10px) - more air
+       between cards in both directions, dialed back from an initial 50% that read as too
+       much. */
+    gap: clamp(1.25px, 0.625vw, 6.25px);
+    row-gap: clamp(3.75px, 1.5625vh, 12.5px);
+  }
+  /* Split already gives each card roughly double the width of the cramped single-row
+     layout, so the universal 10% tableau-card enlargement (.column .card below) is more
+     than this layout needs - back it off slightly rather than dropping it entirely. */
+  :root[data-portrait-layout="split"] .column .card {
+    transform: scale(1.04);
   }
 }
 
@@ -1078,10 +1087,10 @@ html, body {
   width: 42px;
   height: 42px;
   padding: 0;
-  border: 1px solid var(--settings-line);
+  border: 1px solid var(--brass);
   border-radius: 9px;
-  background: var(--settings-control);
-  color: var(--ivory);
+  background: var(--brass);
+  color: var(--felt-deep);
 }
 #settingsPanel #closeSettingsButton svg { width: 22px; height: 22px; }
 #settingsPanel .settingsBody { padding: .9rem 1.25rem 1rem; }

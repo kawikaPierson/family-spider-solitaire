@@ -2455,7 +2455,7 @@ async function onUpdateNowClick() {
 }
 
 const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000; // periodic background check while the app sits open
-const MANUAL_UPDATE_CHECK_SETTLE_MS = 2000; // time to let a found update actually reach "installed" before reporting back
+const MANUAL_UPDATE_CHECK_SETTLE_MS = 2000; // nothing started installing - just a short pause so "Checking…" doesn't flash by instantly
 const MANUAL_UPDATE_UP_TO_DATE_MS = 2000; // how long "You're up to date" stays up before reverting to the button's normal label
 
 // Forces a check against the real server rather than waiting for the periodic/visibility
@@ -2465,20 +2465,48 @@ const MANUAL_UPDATE_UP_TO_DATE_MS = 2000; // how long "You're up to date" stays 
 // even mean if one were. Also re-kicks the offline-readiness check - the other state that can
 // be left looking "stuck" (see refreshOfflineStatus) - since this is the one button a player
 // stuck on either message actually has to hand.
+const MANUAL_UPDATE_INSTALL_TIMEOUT_MS = 20000; // backstop only - installing should reach a final state well before this
+
 async function onCheckForUpdatesClick() {
   if (!swRegistration) return;
   checkForUpdatesButton.disabled = true;
   checkForUpdatesButton.textContent = 'Checking…';
   await Promise.all([swRegistration.update().catch(() => {}), refreshOfflineStatus()]);
-  setTimeout(() => {
+
+  const reportUpToDate = () => {
     checkForUpdatesButton.disabled = false;
-    // If an update WAS found, the install above already hid this button (setUpdateAvailable)
+    // If an update WAS found, the install below already hid this button (setUpdateAvailable)
     // and the "An update has downloaded" row took over - this label is moot in that case.
+    if (checkForUpdatesButton.hidden) return;
     checkForUpdatesButton.textContent = 'You’re up to date';
     setTimeout(() => {
       checkForUpdatesButton.textContent = 'Check for Updates';
     }, MANUAL_UPDATE_UP_TO_DATE_MS);
-  }, MANUAL_UPDATE_CHECK_SETTLE_MS);
+  };
+
+  const installing = swRegistration.installing;
+  if (!installing) {
+    // Nothing started installing - genuinely nothing new to report, but still worth a short
+    // pause so "Checking…" doesn't flash by instantly.
+    setTimeout(reportUpToDate, MANUAL_UPDATE_CHECK_SETTLE_MS);
+    return;
+  }
+  // update() found a new worker and it's now installing (fetching/caching every asset) -
+  // that can genuinely take longer than a couple of seconds on a real network, so wait for
+  // it to actually finish (or fail) rather than declaring "up to date" on a fixed timer that
+  // can fire while the install is still quietly in progress. 'installed' here is also exactly
+  // what the updatefound/statechange listener in registerServiceWorker reacts to by calling
+  // showUpdateAvailable - by the time this fires, that's already hidden the button.
+  let settled = false;
+  const finishOnce = () => {
+    if (settled) return;
+    settled = true;
+    reportUpToDate();
+  };
+  installing.addEventListener('statechange', () => {
+    if (installing.state === 'installed' || installing.state === 'redundant') finishOnce();
+  });
+  setTimeout(finishOnce, MANUAL_UPDATE_INSTALL_TIMEOUT_MS);
 }
 
 function registerServiceWorker() {
