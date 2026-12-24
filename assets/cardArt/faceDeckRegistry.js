@@ -2,12 +2,14 @@
 // filename conventions (the original public-domain deck spells out "ace_of_spades.svg";
 // the newer original decks use short tokens like "AS.svg") - each entry carries its own
 // `filename(rank, suit)` function so callers never need to know which convention applies.
-import { classicDeckFilename, classicFacesDeckFilename } from './classicDeck/manifest.js';
+import { classicFacesDeckFilename } from './classicDeck/manifest.js';
 
 const RANK_TOKEN = { 1: 'A', 11: 'J', 12: 'Q', 13: 'K' };
 const SUIT_TOKEN = { spades: 'S', hearts: 'H', diamonds: 'D', clubs: 'C' };
 
-// Builds the "AS.svg" / "10C.svg" style filename shared by all four of the newer decks.
+// Builds the "AS.svg" / "10C.svg" style filename shared by every deck below - including the
+// "Large" ones, which are a separate directory of the same art with bigger numerals, not a
+// different naming convention.
 function rankSuitFilename(rank, suit) {
   const rankPart = RANK_TOKEN[rank] || String(rank);
   return `${rankPart}${SUIT_TOKEN[suit]}.svg`;
@@ -15,18 +17,18 @@ function rankSuitFilename(rank, suit) {
 
 export const FACE_DECKS = [
   {
-    id: 'publicDomain',
-    label: 'Classic',
+    id: 'aiSimplified',
+    label: 'Simplified',
     theme: 'light',
-    baseDir: 'assets/cardArt/classicDeck',
-    filename: classicDeckFilename,
+    baseDir: 'assets/cardArt/simplifiedDeck',
+    filename: rankSuitFilename,
   },
   {
-    id: 'classicFaces',
-    label: 'Classic Faces',
+    id: 'aiSimplifiedLarge',
+    label: 'Large',
     theme: 'light',
-    baseDir: 'assets/cardArt/classicDeck',
-    filename: classicFacesDeckFilename,
+    baseDir: 'assets/cardArt/simplifiedDeckLarge',
+    filename: rankSuitFilename,
   },
   {
     id: 'aiClassic',
@@ -36,10 +38,17 @@ export const FACE_DECKS = [
     filename: rankSuitFilename,
   },
   {
-    id: 'aiSimplified',
-    label: 'Simplified',
-    theme: 'light',
-    baseDir: 'assets/cardArt/simplifiedDeck',
+    id: 'aiDarkSimplified',
+    label: 'Dark Simplified',
+    theme: 'dark',
+    baseDir: 'assets/cardArt/darkSimplifiedDeck',
+    filename: rankSuitFilename,
+  },
+  {
+    id: 'aiDarkSimplifiedLarge',
+    label: 'Dark large',
+    theme: 'dark',
+    baseDir: 'assets/cardArt/darkSimplifiedDeckLarge',
     filename: rankSuitFilename,
   },
   {
@@ -50,11 +59,11 @@ export const FACE_DECKS = [
     filename: rankSuitFilename,
   },
   {
-    id: 'aiDarkSimplified',
-    label: 'Dark Simplified',
-    theme: 'dark',
-    baseDir: 'assets/cardArt/darkSimplifiedDeck',
-    filename: rankSuitFilename,
+    id: 'classicFaces',
+    label: 'Classic',
+    theme: 'light',
+    baseDir: 'assets/cardArt/classicDeck',
+    filename: classicFacesDeckFilename,
   },
 ];
 
