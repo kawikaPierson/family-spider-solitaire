@@ -55,7 +55,12 @@ let knownSolution = null;
 // current game immediately rather than waiting for the next new game.
 let appearance = {
   background: 'green-felt',
-  faceDeck: 'aiSimplified',
+  // A brand-new install (no saved settings yet - see loadSavedDefaults below) starts a
+  // touch-primary device on the large-numeral deck instead of the regular one: a real,
+  // persisted, changeable choice from here on, just a more phone-appropriate starting point
+  // than what a mouse-driven desktop gets. isCoarsePointerDevice is declared below as a
+  // function declaration, so it's hoisted and already callable here.
+  faceDeck: isCoarsePointerDevice() ? 'aiSimplifiedLarge' : 'aiSimplified',
   back: 'spider-silk',
   handedness: 'right',
   portraitSingleRow: false, // default: split the portrait tableau into two rows of five
@@ -68,6 +73,14 @@ let appearance = {
 // change it at the OS level, so the in-app toggle is a first-class option, not a workaround.
 function prefersReducedMotion() {
   return appearance.reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+// `pointer: coarse` (the device's primary pointer, not just whether it happens to support
+// touch at all) is the standard way to detect a touch-primary device without guessing from a
+// user-agent string - also used below to hide the hotkeys section (rebindable keyboard
+// shortcuts make no sense without a physical keyboard).
+function isCoarsePointerDevice() {
+  return window.matchMedia('(pointer: coarse)').matches;
 }
 let columnLayoutMetrics = []; // per-column faceUpTopStep, refreshed each render; hints reuse it to land precisely
 let hintAnimating = false; // true while a Hint sequence is playing through its moves
@@ -1586,10 +1599,17 @@ function isPeekableCard(cardEl, columnIndex, cardIndex) {
 // The gap a card of this type would get at full, uncompressed default spacing (the same
 // fractions computeColumnSteps falls back from, not whatever compressed value it actually
 // landed on) - this is what "a few cards on the stack" spacing looks like.
-const PEEK_EXPANSION_FACTOR = 0.75; // how much of the way to the full, uncompressed default gap a peek actually opens to - full felt like more reveal than needed
+const PEEK_EXPANSION_FACTOR = 0.9; // how much of the way to the full, uncompressed default gap a peek actually opens to - full felt like more reveal than needed
 
 function defaultOverlapMarginTopPx(cardEl, faceUp) {
-  const cardHeight = cardEl.getBoundingClientRect().width * (280 / 200);
+  // Measured from the .column's own box, not cardEl's - same reference applyDynamicOverlap
+  // uses for every other margin-top on the board. cardEl itself is 10% bigger on screen
+  // (".column .card" in styles.css), so measuring it directly would judge "is this worth
+  // opening further?" on a different ruler than the one that set the current margin in the
+  // first place - the two margins being compared need to come from the same ruler, or
+  // comparing them at all doesn't mean anything, regardless of which ruler either used.
+  const columnWidth = cardEl.closest('.column').getBoundingClientRect().width;
+  const cardHeight = columnWidth * (280 / 200);
   const fraction = (faceUp ? FACE_UP_DEFAULT_FRACTION : FACE_DOWN_DEFAULT_FRACTION) * PEEK_EXPANSION_FACTOR;
   return cardHeight * fraction - cardHeight;
 }
@@ -2094,10 +2114,8 @@ function openSettings() {
 }
 
 // Rebindable hotkeys make no sense on a touch-primary device - there's no physical keyboard
-// to press "U" or "H" on. `pointer: coarse` (the device's primary pointer, not just whether
-// it happens to support touch at all) is the standard way to detect that, without guessing
-// from a user-agent string.
-if (window.matchMedia('(pointer: coarse)').matches) hotkeysSection.hidden = true;
+// to press "U" or "H" on.
+if (isCoarsePointerDevice()) hotkeysSection.hidden = true;
 
 // Which hotkey action (if any) is currently waiting for its next keypress to rebind to,
 // and the button that should reflect it - generalized so Undo and Hint (and future

@@ -303,9 +303,17 @@ html, body {
 }
 
 /* Same reasoning as the status bar above: in landscape specifically, the top padding here
-   is the last bit of avoidable space between the top bar and the first row of cards. */
+   is the last bit of avoidable space between the top bar and the first row of cards.
+   Landscape is always the cramped ten-in-a-row layout (no split option there, unlike
+   portrait) - column gap and side padding get the same half-of-base squeeze as portrait's
+   single-row mode below, for the same reason: that width belongs to the cards. */
 @media (orientation: landscape) {
-  #board { padding-top: clamp(0.8px, 0.3vw, 3.2px); }
+  #board {
+    padding-top: clamp(0.8px, 0.3vw, 3.2px);
+    gap: clamp(1px, 0.5vw, 5px);
+    padding-left: clamp(2px, 0.75vw, 8px);
+    padding-right: clamp(2px, 0.75vw, 8px);
+  }
 }
 
 /* Portrait default: 5 columns per row, so the ten .column elements wrap into two rows via
@@ -315,7 +323,21 @@ html, body {
 @media (orientation: portrait) {
   :root[data-portrait-layout="split"] #board {
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    row-gap: clamp(6px, 2.5vh, 20px);
+    gap: clamp(1px, 0.5vw, 5px);
+    row-gap: clamp(3px, 1.25vh, 10px);
+  }
+}
+
+/* Single-row portrait squeezes all ten columns into the width split would've given only
+   five - the column gaps and side padding that read fine there (or in landscape, which has
+   width to spare) eat a disproportionate slice of it here, so shrink both to near nothing
+   and hand that width back to the cards themselves. Top/bottom padding is untouched - width
+   is what's tight in this layout, not height. */
+@media (orientation: portrait) {
+  :root[data-portrait-layout="single"] #board {
+    gap: clamp(0.25px, 0.075vw, 0.75px);
+    padding-left: clamp(0.25px, 0.1vw, 1px);
+    padding-right: clamp(0.25px, 0.1vw, 1px);
   }
 }
 
@@ -354,6 +376,15 @@ html, body {
   filter: brightness(0.69) saturate(0.7) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 
+/* Every tableau card (face-up and face-down alike) reads 10% bigger than its actual grid
+   slot. Scoped to .column specifically so it doesn't also apply inside .dragGhost (which has
+   its own, separate 1.04 lift) or #stock (always face-down anyway). z-index lifts each card
+   above a neighboring column's cards wherever the extra width/height now overlaps them. */
+.column .card {
+  transform: scale(1.1);
+  z-index: 1;
+}
+
 /* "Peek": pressing any buried card - movable or not - temporarily opens up real room for it,
    rather than just floating a scaled copy over whatever still covers it - the card directly
    below it gets its default, uncompressed gap (see peekMakingRoom below) instead of its
@@ -388,6 +419,15 @@ html, body {
 }
 
 .dragGhost .card { cursor: grabbing; }
+
+/* Every card in the ghost - including the lead one under the pointer - keeps the same 10%
+   bigger look it had at rest on the board (.column .card above). The lead card used to stay
+   at 1:1 instead, on the theory that it'd keep the grab point aligned with the art - but
+   dragging a single card (the common case) IS the lead card, so that made the one card
+   actually being dragged read as smaller than every other card on the board instead. */
+.dragGhost .card {
+  transform: scale(1.1);
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .card { transition: outline-color 0.1s ease; }
