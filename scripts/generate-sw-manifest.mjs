@@ -20,13 +20,11 @@ import { SOUND_PATHS } from '../ui/sound.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 
-// Text file types among the precached set (svg is XML, so it's text too) - these are the
-// ones git's core.autocrlf can check out with CRLF line endings on Windows even though the
-// committed blob (and a Linux CI runner's checkout) is LF, which otherwise makes the content
-// hash below non-deterministic across platforms: the exact same commit produces a different
-// PRECACHE_VERSION/BUILD_ID depending on which OS generated it. Normalizing to LF before
-// hashing these (binary types below are read as raw bytes, untouched) makes the hash depend
-// only on the actual logical content, not on whichever line-ending convention checked it out.
+// Text file types among the precached set (svg is XML, so it's text too) - git's
+// core.autocrlf can check these out with CRLF on Windows even though the committed blob (and
+// a Linux CI checkout) is LF. Normalizing to LF before hashing (binary types below are read
+// as raw bytes, untouched) keeps the hash - and so PRECACHE_VERSION/BUILD_ID - dependent only
+// on logical content, not on which OS generated it.
 const TEXT_EXTENSIONS = new Set(['.js', '.css', '.html', '.svg', '.json', '.webmanifest']);
 
 function readForHashing(absPath) {

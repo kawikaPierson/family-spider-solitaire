@@ -1,8 +1,6 @@
-/* App chrome (text/button) colors - fixed, not themeable. There used to be a light/dark
-   theme switch for these (plus a matching face-deck/back/background preset), but with
-   Background/Card faces/Card backs now each offering plenty of real choices on their own,
-   a redundant fourth "theme" selector doing the same job added nothing - removed, along with
-   its own Settings row and data-theme attribute. */
+/* App chrome (text/button) colors - fixed, not themeable. Background/Card faces/Card backs
+   each already offer plenty of real choices on their own, so there's no separate light/dark
+   "theme" selector for chrome colors too. */
 :root {
   --brass: #c9a35a;
   --ivory: #f2ead9;
@@ -323,9 +321,8 @@ html, body {
 @media (orientation: portrait) {
   :root[data-portrait-layout="split"] #board {
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    /* 25% more than the base clamp(1px, 0.5vw, 5px)/clamp(3px, 1.25vh, 10px) - more air
-       between cards in both directions, dialed back from an initial 50% that read as too
-       much. */
+    /* 25% more than the base clamp(1px, 0.5vw, 5px)/clamp(3px, 1.25vh, 10px) - a bit more
+       air between cards in both directions. */
     gap: clamp(1.25px, 0.625vw, 6.25px);
     row-gap: clamp(3.75px, 1.5625vh, 12.5px);
   }
@@ -385,25 +382,23 @@ html, body {
      continuous rounded-rect shadow instead of a rounded shadow around square art corners. */
   border-radius: 10px;
   /* On the art's own sized box, not the outer 200:280 slot above - a deck narrower than
-     that slot (see the comment above) would otherwise leave the shadow sitting out at the
-     slot's edge with a visible gap before the actual art starts. Was filter: drop-shadow(...)
-     - WebKit (every iOS browser) composites many per-element `filter` layers much worse than
-     `box-shadow`, especially with up to ~104 of them on screen at once and several animating
-     via transform at a time (drag, the deal/travel animations) - a likely contributor to
-     iOS-specific heat reports. */
+     that slot (see the comment below) would otherwise leave the shadow sitting out at the
+     slot's edge with a visible gap before the actual art starts. box-shadow rather than
+     filter: drop-shadow here: WebKit (every iOS browser) composites many per-element `filter`
+     layers much worse than `box-shadow`, especially with up to ~104 of them on screen at once
+     and several animating via transform at a time (drag, deal/travel). */
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
 }
 
 /* Narrower decks (see faceDeckRegistry.js/cardFaceHtml) override this per element with a
    fixed percentage width, computed once from that deck's own ratio relative to this box's
    200:280 - see cardFaceHtml. Deliberately a plain percentage, NOT aspect-ratio or
-   width:auto: both of those let an <img>'s own natural/intrinsic ratio override the
-   declared one once the browser has read it off the image, which for a freshly re-created
-   element (every move rebuilds the whole board) meant every card got laid out TWICE - once
-   at this box's full 100% width, then relaid-out and repainted again a moment later to the
-   image's real narrower ratio. That second pass is what was showing as the art "popping in"
-   after its own box/shadow. A width PERCENTAGE is never reconsidered against intrinsic size -
-   it's resolved once, from these numbers alone, with nothing left to correct later. */
+   width:auto: both let an <img>'s own natural/intrinsic ratio override the declared one once
+   the browser reads it off the image, which (since every move rebuilds the whole board with
+   fresh elements) would lay each card out once at this box's full 100% width and then
+   relayout/repaint a moment later to the image's real narrower ratio - visible as the art
+   "popping in" after its own box/shadow. A width PERCENTAGE is resolved once, from these
+   numbers alone, with nothing left to reconsider. */
 .card .cardBackArt {
   /* Every real back design (assets/cardArt/backs/*.svg) shares this one native 110:172
      ratio - no per-deck lookup needed here the way cardFaceHtml needs one for faces below.
@@ -432,12 +427,10 @@ html, body {
   }
 }
 
-/* Desktop (mouse/trackpad - not a touchscreen) gets the richer drop-shadow back instead of
-   the box-shadow above. That swap to box-shadow was specifically to spare WebKit (every iOS
-   browser) the cost of compositing ~104 per-element `filter` layers at once - a concern that
-   doesn't apply to a desktop GPU, where drop-shadow also just reads better: it hugs the art's
-   own actual silhouette rather than always being a flat rounded rect regardless of what's
-   actually drawn, which was looking noticeably worse blown up on a large, high-res monitor. */
+/* Desktop (mouse/trackpad - not a touchscreen) gets drop-shadow instead of the box-shadow
+   above: a desktop GPU doesn't share WebKit/iOS's compositing cost for per-element `filter`
+   layers, and drop-shadow reads better here - it hugs the art's own silhouette rather than
+   always being a flat rounded rect, which matters more blown up on a large, high-res monitor. */
 @media (hover: hover) and (pointer: fine) {
   .card .cardArt,
   .card .cardBackArt,
@@ -501,10 +494,9 @@ html, body {
 .dragGhost .card { cursor: grabbing; }
 
 /* Every card in the ghost - including the lead one under the pointer - keeps the same 10%
-   bigger look it had at rest on the board (.column .card above). The lead card used to stay
-   at 1:1 instead, on the theory that it'd keep the grab point aligned with the art - but
-   dragging a single card (the common case) IS the lead card, so that made the one card
-   actually being dragged read as smaller than every other card on the board instead. */
+   bigger look it had at rest on the board (.column .card above). Keeping the lead card at 1:1
+   instead would make the single-card drag case (the common one, since dragging one card IS
+   the lead card) read as smaller than every other card on the board. */
 .dragGhost .card {
   transform: scale(1.1);
 }
@@ -930,8 +922,8 @@ html, body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
-/* No circle/background any more - just the bare triangle, sized to a comfortable tap target
-   but otherwise invisible, sitting right up against the slider track's own edge. */
+/* Bare triangle, no circle/background - sized to a comfortable tap target but otherwise
+   invisible, sitting right up against the slider track's own edge. */
 .difficultyNudge {
   flex: none;
   width: 2.2rem;

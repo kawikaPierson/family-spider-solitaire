@@ -918,13 +918,12 @@ function commitMove(move, { animate = true } = {}) {
     return;
   }
 
-  // A run completes: let the moved card actually travel to and land in the stack first - the
-  // same FLIP any ordinary move gets - so the completed run is genuinely visible sitting in
-  // the tableau for a beat, THEN sweep it up to its slot. Previously both animations fired in
-  // the same tick, which made the moved card look like it skipped straight from the source
-  // column to the completed-run tray without ever landing (its clone for the sweep was
-  // captured from its pre-move position, since render() had already torn down the "landed"
-  // DOM before the sweep even started).
+  // A run completes: let the moved card actually travel to and land in the tableau first -
+  // the same FLIP any ordinary move gets - so the completed run is genuinely visible sitting
+  // there for a beat, THEN sweep it up to its slot. Firing both animations in the same tick
+  // instead makes the card look like it skips straight from the source column to the
+  // completed-run tray without ever landing, because the sweep's clone would be captured from
+  // its pre-move position before render() ever draws the "landed" DOM.
   const prospectiveDestination = preMoveState.columns[move.to].concat(preMoveState.columns[move.from].slice(move.cardIndex));
   const landedColumns = preMoveState.columns.slice();
   landedColumns[move.from] = finalState.columns[move.from]; // already reveals whatever this move exposes on the source side
@@ -1177,8 +1176,8 @@ function pickBestMove(state, candidateMoves) {
 function cardFaceHtml(card) {
   const path = cardArtPath(appearance.faceDeck, card.rank, card.suit);
   // Fixed width percentage from the deck's own art proportions (not every deck shares one -
-  // see faceDeckRegistry.js), NOT a CSS aspect-ratio/width:auto - see styles.css for why
-  // that distinction is what was causing the art to visibly pop in after its own box/shadow.
+  // see faceDeckRegistry.js), deliberately not a CSS aspect-ratio/width:auto - see
+  // ui/styles.css's .card .cardArt rule for why.
   const widthPercent = faceDeckArtWidthPercent(appearance.faceDeck);
   return `<img class="cardArt" src="${path}" alt="${card.rank} of ${card.suit}" draggable="false" style="width: ${widthPercent}%" />`;
 }
@@ -2290,10 +2289,8 @@ function onGlobalKeyDown(event) {
 }
 
 // ---- Appearance: face deck, card back, and background - fully independent choices (any
-// face deck with any back with any background). There used to also be a light/dark "theme"
-// shortcut that re-pointed all three at a matching preset in one click, but with enough real
-// options in each of the three lists now, picking them directly needs no shortcut - removed
-// rather than kept as a fourth, now-redundant way to set the same three things.
+// face deck with any back with any background), with no combined light/dark "theme" shortcut
+// to set all three at once.
 
 function populateAppearanceSelects() {
   for (const deck of FACE_DECKS) {

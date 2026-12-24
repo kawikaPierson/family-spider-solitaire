@@ -1,11 +1,10 @@
 // Local standing pools of deals for the "Choose difficulty" slider, so New Game can hand one
 // out instantly instead of running a multi-second (sometimes multi-minute, for 4-suit) search
-// on the spot. Backed by localStorage, same silent-fail-on-storage-trouble reasoning as
-// everything else in this app that touches it - a pool miss just means the caller falls back
-// to an ordinary shuffle, never a crash. New storage key (not the old
-// spiderSolitaire.solvableDeals.v1) since the entry shape is completely different now
-// (certificates + complexity scores, not bare seeds) - that old key is simply left orphaned,
-// same as this app does for any other incompatible storage-shape change.
+// on the spot. Backed by localStorage; a storage failure or pool miss just falls back to an
+// ordinary shuffle, never a crash. Uses its own storage key, distinct from the older
+// spiderSolitaire.solvableDeals.v1 (bare seeds, not certificates + complexity scores) - that
+// old key is simply left orphaned, same as this app does for any incompatible storage-shape
+// change.
 import { legalMoves, applyMove, isWon } from './spiderEngine.js';
 import { makeCacheEntry, verifyCacheEntry, scoreToSlider } from './difficultyCache.js';
 
@@ -92,14 +91,13 @@ function save(pools) {
 
 // How many independent search attempts (different tier/profile/seed - see
 // complexityScreen.js's defaultPlan) found A winning path, not just the one we kept, nudges
-// where a deal actually lands on the slider: a deal where only one attempt ever found a way
-// through is treated as a bit harder than its raw move-complexity score alone suggests, since
-// the player has less margin to improvise away from the exact best-known path. Each extra
-// successful attempt beyond the first softens that placement a little further, capped so this
-// stays a nudge rather than a rewrite of the real (verifiable) score. Deliberately NOT folded
-// into complexity.score itself - that value must stay a pure function of the certificate for
-// verifyCacheEntry's tamper check to mean anything; this is a separate, non-verifiable signal
-// about how much the search struggled, used only for slider placement.
+// where a deal lands on the slider: a deal only one attempt ever solved is treated as a bit
+// harder than its raw move-complexity score suggests, since the player has less margin to
+// improvise off the one best-known path. Each extra successful attempt softens that a little
+// further, capped so it stays a nudge rather than a rewrite of the real score. Kept separate
+// from complexity.score itself, which must stay a pure function of the certificate for
+// verifyCacheEntry's tamper check to mean anything - this is a non-verifiable signal used only
+// for slider placement.
 const SOLUTION_COUNT_DISCOUNT_PER_EXTRA = 0.03; // 3% softer per additional attempt that also succeeded
 const MAX_SOLUTION_COUNT_DISCOUNT = 0.3; // cap the total discount at 30%
 
@@ -157,17 +155,14 @@ export function addUnverifiedIfNeeded(suitCount, entry) {
 
 // Picks (and removes) a verified deal near targetSlider on difficultyCache.js's own 0-100
 // internal scale for this suit count, placed by effectiveScore (see above) rather than the
-// raw complexity.score difficultyCache.js's own generic selectDealForDifficulty would use -
-// this app never varies weights/rules per entry, so that function's more general exact-match
-// bookkeeping isn't needed here, and reimplementing its small tolerance/fallback logic
-// directly is simpler than threading an alternate scoring field through it.
-// A request for "hard" on a suit count whose pool simply doesn't have anything that hard yet
-// (1-suit games are rarely very complex - see DEFAULT_ANCHORS in difficultyCache.js, whose
-// anchors are already different per suit count for exactly this reason) still gets the
-// closest/hardest thing the pool actually has, rather than bailing straight to an unscreened
-// random deal - "our best available attempt at what they asked for" beats "nothing we tried
-// for at all." Only returns null (caller falls back to an ordinary random deal) when the
-// pool is genuinely empty for this suit count.
+// raw complexity.score difficultyCache.js's own generic selectDealForDifficulty would use.
+// Reimplements that function's small tolerance/fallback logic directly rather than threading
+// an alternate scoring field through it, since this app never varies weights/rules per entry.
+// A request for "hard" on a suit count whose pool has nothing that hard yet (1-suit games are
+// rarely very complex - see DEFAULT_ANCHORS in difficultyCache.js) still gets the
+// closest/hardest thing the pool actually has, rather than falling back to an unscreened
+// random deal. Only returns null (caller falls back to a random deal) when the pool is
+// genuinely empty for this suit count.
 export function takeVerifiedDeal(suitCount, { targetSlider, tolerance = 12 } = {}) {
   const pools = load();
   const list = (pools.verified[suitCount] ?? []).filter((e) => verifyCacheEntry(adapterEngine, e));

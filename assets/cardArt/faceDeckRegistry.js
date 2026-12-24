@@ -92,14 +92,22 @@ export function cardArtPath(deckId, rank, suit) {
 const CARD_SLOT_RATIO = 200 / 280;
 
 // This deck's own art width, as a fixed percentage of the (height-filling) card slot - e.g.
-// 110x172 art inside a 200:280 slot comes out to ~89.5%. Used by ui/main.js's cardFaceHtml
-// as a plain `width: X%` inline style, DELIBERATELY not a CSS aspect-ratio or width:auto -
-// both of those let a loaded image's own intrinsic ratio override the declared one once the
-// browser reads it off the image, which for a freshly re-created <img> (every move rebuilds
-// the whole board) meant the art would lay out once at a placeholder size and then relayout/
-// repaint again a moment later to its real size - visible as the art "popping in" after its
-// own box/shadow. A plain percentage has nothing left to reconsider once resolved.
+// 110x172 art inside a 200:280 slot comes out to ~89.5%. Used by ui/main.js's cardFaceHtml as
+// a plain `width: X%` inline style. Deliberately not CSS aspect-ratio or width:auto: both get
+// silently overridden by an <img>'s own intrinsic ratio once it loads, which (since every move
+// rebuilds the board with fresh <img> elements) causes a visible relayout/pop-in after the
+// card's box and shadow have already rendered. A plain percentage is resolved once and never
+// reconsidered against intrinsic size.
+// Memoized by deckId - cardFaceHtml calls this once per face-up card, every one of which
+// shares the same deckId (the player's current setting) on any given render, and every move
+// rebuilds the whole board from scratch, so this would otherwise redo the same division for
+// every card on every move. FACE_DECKS is a static table, so the result for a given deckId
+// never changes within a session.
+const artWidthPercentCache = new Map();
 export function faceDeckArtWidthPercent(deckId) {
+  if (artWidthPercentCache.has(deckId)) return artWidthPercentCache.get(deckId);
   const { w, h } = findFaceDeck(deckId).artSize;
-  return (((w / h) / CARD_SLOT_RATIO) * 100).toFixed(3);
+  const percent = (((w / h) / CARD_SLOT_RATIO) * 100).toFixed(3);
+  artWidthPercentCache.set(deckId, percent);
+  return percent;
 }

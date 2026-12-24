@@ -107,13 +107,12 @@ export function setDifficultyMode(enabled) {
 }
 
 // Deliberately NOT terminating an in-flight search when the tab/app backgrounds - the
-// portfolio search only ever reports once ALL of its attempts finish (see
-// complexityScreen.js's defaultPlan/screenStrategicComplexity), so killing it mid-run would
-// throw away a winning path it may have already found, not just "lose a little progress".
-// maybeReplenish's own `document.hidden` check already stops any NEW search from starting
-// while hidden - that's the only gating backgrounding needs. An already-running search just
-// keeps running (bounded by its own existing maxMs/maxStates/maxEdges budgets either way)
-// and reports normally whenever it finishes, visible or not.
+// portfolio search only reports once ALL of its attempts finish (see complexityScreen.js's
+// defaultPlan/screenStrategicComplexity), so killing it mid-run would throw away a winning
+// path it may already have found. maybeReplenish's own `document.hidden` check already stops
+// any NEW search from starting while hidden; an already-running one just keeps running
+// (bounded by its own maxMs/maxStates/maxEdges budgets) and reports normally whenever it
+// finishes, visible or not.
 
 // Clears the in-flight-search bookkeeping and schedules the usual mandatory break before
 // trying again - shared by both a clean 'result' and a 'crash'/hard 'error', so neither one

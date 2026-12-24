@@ -4,9 +4,9 @@
 // gameplay. Module worker, not classic - this just imports the same pure engine/screen
 // modules the main thread uses, no second implementation to keep in sync.
 //
-// One 'fill' message -> one full portfolio analysis -> one result. No internal retry loop
-// (unlike the old restrictive-screen worker) - the manager decides whether the result was
-// actually useful (fills a thin verified band, or the unverified pool) and asks again if not.
+// One 'fill' message -> one full portfolio analysis -> one result. No internal retry loop -
+// the manager decides whether the result was actually useful (fills a thin verified band, or
+// the unverified pool) and asks again if not.
 import { createGame } from '../engine/spiderEngine.js';
 import { screenStrategicComplexity } from '../engine/complexityScreen.js';
 import { adapterEngine, GENERATION_RULES } from '../engine/difficultyDealCache.js';
