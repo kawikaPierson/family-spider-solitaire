@@ -248,29 +248,3 @@ export function seedFromStarterCatalog(catalog) {
     for (const entry of catalog?.unverified?.[suitCount] ?? []) addUnverifiedIfNeeded(suitCount, entry);
   }
 }
-
-// Read-only snapshot of every pool, for the Settings debug overlay (see
-// ui/main.js's renderDifficultyDebugOverlay) - never used by selection/replenishment
-// themselves, just a window onto the same counts/targets they already compute.
-export function getPoolStats() {
-  const suitCounts = {};
-  for (const suitCount of SUIT_COUNTS) {
-    const bands = Array.from({ length: BAND_COUNT }, (_, band) => ({
-      count: verifiedCountInBand(suitCount, band),
-      target: verifiedBandTarget(suitCount, band),
-      // Mirrors verifiedBandDepleted's own hardcoded suit-1/hardest-band exclusion - shown
-      // separately so the overlay can say "excluded" instead of implying 0/0 just happens
-      // to already be satisfied.
-      excluded: suitCount === 1 && band === BAND_COUNT - 1,
-    }));
-    suitCounts[suitCount] = {
-      verifiedBands: bands,
-      unverified: {
-        count: (load().unverified[suitCount] ?? []).length,
-        target: unverifiedTarget(suitCount),
-        excluded: suitCount === 1,
-      },
-    };
-  }
-  return { suitCounts, hasBaseline: loadBaseline() != null };
-}

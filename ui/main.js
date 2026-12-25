@@ -13,9 +13,7 @@ import {
   initializeDifficultyPools,
   recordDifficultyOutcome,
   adjustedSliderValue,
-  getReplenishStatus,
 } from './solvableDealManager.js';
-import { getPoolStats } from '../engine/difficultyDealCache.js';
 import { hasProductiveMoveAvailable } from '../engine/progressCheck.js';
 import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js';
 
@@ -121,7 +119,6 @@ const difficultySliderRow = document.getElementById('difficultySliderRow');
 const difficultySlider = document.getElementById('difficultySlider');
 const difficultyDecreaseButton = document.getElementById('difficultyDecreaseButton');
 const difficultyIncreaseButton = document.getElementById('difficultyIncreaseButton');
-const difficultyDebugCheckbox = document.getElementById('difficultyDebugCheckbox');
 const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
 const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
 const showTimerCheckbox = document.getElementById('showTimerCheckbox');
@@ -242,12 +239,24 @@ const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
 // instead of carried over.
 const ELAPSED_STORAGE_KEY = 'spiderSolitaire.elapsedSeconds.v1';
 
-// Full save: current position, the whole undo stack, and the known solution (if any) - called
-// after every committed move, deal, undo, restart, new game, and rule change (anywhere render()
-// already runs). Deliberately excludes elapsedSeconds; see ELAPSED_STORAGE_KEY above.
+// How many moves back Undo can still reach after a reload. The in-memory `history` itself
+// stays unbounded for as long as the tab stays open (full undo all session); this only caps
+// what gets WRITTEN to disk on every move, since without a cap that write grows with the
+// whole game's move count and re-serializing it on every single move turns a long game
+// quadratic. A deep multi-hundred-move undo surviving an actual tab close/reload is rare
+// enough to trade away for that.
+const PERSISTED_HISTORY_LIMIT = 10;
+
+// Full save: current position, a bounded tail of the undo stack, and the known solution (if
+// any) - called after every committed move, deal, undo, restart, new game, and rule change
+// (anywhere render() already runs). Deliberately excludes elapsedSeconds; see
+// ELAPSED_STORAGE_KEY above.
 function persistGameSession() {
   try {
-    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history, knownSolution }));
+    const persistedHistory = history.length > PERSISTED_HISTORY_LIMIT
+      ? history.slice(-PERSISTED_HISTORY_LIMIT)
+      : history;
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history: persistedHistory, knownSolution }));
   } catch {
     // Same silent-fail reasoning as loadSavedDefaults above - resuming next time just won't
     // be possible.
@@ -329,79 +338,6 @@ function onDifficultyEnabledChange() {
   difficultyEnabled = difficultyEnabledCheckbox.checked;
   difficultySliderRow.hidden = !difficultyEnabled;
   setDifficultyMode(difficultyEnabled);
-}
-
-// ---- Difficulty pool debug overlay (Settings checkbox, or ?diffDebug=1 for a quick link) -
-// pure introspection of engine/difficultyDealCache.js's pools/baseline and
-// solvableDealManager.js's own live scheduling state (see getPoolStats/getReplenishStatus) -
-// toggling this never changes what the background worker actually does, same as the old
-// live-trainer debug overlay this one's modeled on (see Reference/Examples/
-// Spider_Live_Trainer for that one's own fuller design). ----
-let difficultyDebugFlag = new URLSearchParams(location.search).get('diffDebug') === '1';
-let difficultyDebugEl = null;
-let difficultyDebugIntervalHandle = null;
-
-function ensureDifficultyDebugOverlay() {
-  if (difficultyDebugEl) return difficultyDebugEl;
-  const el = document.createElement('pre');
-  el.id = 'difficultyDebugOverlay';
-  Object.assign(el.style, {
-    position: 'fixed', top: '0', left: '0', zIndex: '9999',
-    margin: '0', padding: '0.5rem 0.75rem',
-    maxWidth: '48ch', maxHeight: '100vh', overflowY: 'auto', overflowX: 'hidden',
-    background: 'rgba(0, 0, 0, 0.7)', color: '#9fd3e3',
-    font: '11px/1.4 ui-monospace, Menlo, Consolas, monospace',
-    whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
-    pointerEvents: 'none', // just a readout - never blocks interacting with the board under it
-  });
-  document.body.appendChild(el);
-  difficultyDebugEl = el;
-  return el;
-}
-
-function formatBand(label, band) {
-  return band.excluded ? `${label} excluded` : `${label} ${band.count}/${band.target}`;
-}
-
-function renderDifficultyDebugOverlay() {
-  ensureDifficultyDebugOverlay();
-  const stats = getPoolStats();
-  const status = getReplenishStatus();
-  const lines = [
-    'DIFFICULTY POOL DEBUG',
-    `mode: ${status.difficultyModeOn ? 'on' : 'off'}   baseline: ${stats.hasBaseline ? 'recorded' : 'none yet (fallback floor)'}`,
-    '',
-  ];
-  lines.push(status.currentAsk
-    ? `asking: suit=${status.currentAsk.suitCount}  slider=${status.currentAsk.sliderValue}  (band ${Math.min(3, Math.floor(status.currentAsk.sliderValue / 25))})`
-    : 'asking: nothing yet - no New Game taken under difficulty mode this session');
-  if (status.searching) {
-    lines.push(`worker: searching suit=${status.searching.suitCount}  (${(status.searching.elapsedMs / 1000).toFixed(1)}s so far)`);
-  } else if (status.cooldownMsRemaining != null) {
-    lines.push(`worker: cooling down - ${(status.cooldownMsRemaining / 1000).toFixed(1)}s until next check`);
-  } else {
-    lines.push('worker: idle');
-  }
-  lines.push('');
-  for (const suitCount of [1, 2, 4]) {
-    const s = stats.suitCounts[suitCount];
-    lines.push(`suit ${suitCount}  ${s.verifiedBands.map((b, i) => formatBand(`b${i}`, b)).join('  ')}`);
-    lines.push(`        unverified ${s.unverified.excluded ? 'excluded' : `${s.unverified.count}/${s.unverified.target}`}`);
-  }
-  difficultyDebugEl.textContent = lines.join('\n');
-}
-
-function onDifficultyDebugChange() {
-  difficultyDebugFlag = difficultyDebugCheckbox.checked;
-  if (!difficultyDebugFlag) {
-    if (difficultyDebugIntervalHandle) clearInterval(difficultyDebugIntervalHandle);
-    difficultyDebugIntervalHandle = null;
-    difficultyDebugEl?.remove();
-    difficultyDebugEl = null;
-    return;
-  }
-  renderDifficultyDebugOverlay();
-  difficultyDebugIntervalHandle = setInterval(renderDifficultyDebugOverlay, 500);
 }
 
 // Interpolates #rrggbb hex colors in plain RGB space - good enough for this one UI accent,
@@ -1174,7 +1110,9 @@ function pickBestMove(state, candidateMoves) {
 // ---- Rendering ----
 
 function cardFaceHtml(card) {
-  const path = cardArtPath(appearance.faceDeck, card.rank, card.suit);
+  // Touch devices get the small pre-rendered WebP for court cards instead of the full
+  // desktop SVG, for decks that have one - see faceDeckRegistry.js's cardArtPath.
+  const path = cardArtPath(appearance.faceDeck, card.rank, card.suit, { preferMobile: isCoarsePointerDevice() });
   // Fixed width percentage from the deck's own art proportions (not every deck shares one -
   // see faceDeckRegistry.js), deliberately not a CSS aspect-ratio/width:auto - see
   // ui/styles.css's .card .cardArt rule for why.
@@ -2695,8 +2633,6 @@ difficultyEnabledCheckbox.addEventListener('change', onDifficultyEnabledChange);
 difficultySlider.addEventListener('input', onDifficultySliderChange);
 difficultyDecreaseButton.addEventListener('click', () => nudgeDifficultySlider(-1));
 difficultyIncreaseButton.addEventListener('click', () => nudgeDifficultySlider(1));
-difficultyDebugCheckbox.addEventListener('change', onDifficultyDebugChange);
-difficultyDebugCheckbox.checked = difficultyDebugFlag; // reflects ?diffDebug=1; never saved/restored otherwise
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
 showTimerCheckbox.addEventListener('change', onShowTimerChange);
@@ -2737,7 +2673,6 @@ setDifficultyMode(difficultyEnabled);
 // one-time baseline everything else measures "has this been used up" against. Doesn't
 // search for anything itself; see solvableDealManager.js's own demand-driven replenishment.
 initializeDifficultyPools();
-if (difficultyDebugFlag) onDifficultyDebugChange(); // ?diffDebug=1 - the checkbox's own 'change' listener above only fires on an actual click
 
 // ---- Temporary debug scenarios (?debugScenario=<name> in the URL) - hand-crafted boards for
 // reproducing a specific reported interaction without hunting for it in a real shuffled deal.

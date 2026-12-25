@@ -13,7 +13,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { FACE_DECKS } from '../assets/cardArt/faceDeckRegistry.js';
+import { FACE_DECKS, cardArtPath } from '../assets/cardArt/faceDeckRegistry.js';
 import { CARD_BACKS, backArtPath } from '../assets/cardArt/backRegistry.js';
 import { SOUND_PATHS } from '../ui/sound.js';
 
@@ -79,11 +79,15 @@ const shell = [
 ];
 shell.forEach((u) => urls.add(u));
 
-// Every card, in every selectable face deck - not just the one currently in Settings.
+// Every card, in every selectable face deck - not just the one currently in Settings. Court
+// cards also get their mobile-WebP companion precached alongside the desktop SVG (see
+// faceDeckRegistry.js's cardArtPath `preferMobile` option) - which device needs which isn't
+// known at precache time, so both are included.
 for (const deck of FACE_DECKS) {
   for (const suit of SUITS) {
     for (const rank of RANKS) {
-      urls.add(`${deck.baseDir}/${deck.filename(rank, suit)}`);
+      urls.add(cardArtPath(deck.id, rank, suit));
+      if (deck.mobileCourtArt) urls.add(cardArtPath(deck.id, rank, suit, { preferMobile: true }));
     }
   }
 }

@@ -66,12 +66,7 @@ let difficultyModeOn = false;
 // re-consulted after the mandatory break, in case the player switched suit count or the
 // slider while a search was still running.
 let currentAsk = null;
-// Pure introspection for the Settings debug overlay (see getReplenishStatus/ui/main.js's
-// renderDifficultyDebugOverlay) - none of these three are read by any actual scheduling
-// decision above, only reported.
-let searchingSuitCount = null; // the suit count the IN-FLIGHT search was posted for, if any
-let searchStartedAt = null; // Date.now() when that search was posted
-let nextAttemptAt = null; // Date.now() + BREAK_MS once a break is scheduled, else null
+let searchingSuitCount = null; // the suit count the IN-FLIGHT search was posted for, if any - read only for the error log below
 
 function terminateWorker() {
   if (!worker) return;
@@ -92,8 +87,6 @@ function cancelReplenishing() {
   terminateWorker();
   pending = false;
   searchingSuitCount = null;
-  searchStartedAt = null;
-  nextAttemptAt = null;
 }
 
 // Called whenever "Choose difficulty" itself is toggled (see ui/main.js's
@@ -121,11 +114,8 @@ export function setDifficultyMode(enabled) {
 function finishSearch() {
   pending = false;
   searchingSuitCount = null;
-  searchStartedAt = null;
-  nextAttemptAt = Date.now() + BREAK_MS;
   breakTimeoutHandle = setTimeout(() => {
     breakTimeoutHandle = null;
-    nextAttemptAt = null;
     if (currentAsk) maybeReplenish(currentAsk.suitCount, currentAsk.sliderValue);
   }, BREAK_MS);
 }
@@ -183,7 +173,6 @@ function maybeReplenish(suitCount, sliderValue) {
   if (!short) return;
   pending = true;
   searchingSuitCount = suitCount;
-  searchStartedAt = Date.now();
   getWorker().postMessage({ type: 'fill', suitCount });
 }
 
@@ -191,20 +180,6 @@ function maybeReplenish(suitCount, sliderValue) {
 // also kick off any background search by itself; see maybeReplenish/pickDealForDifficulty.
 export async function initializeDifficultyPools() {
   await seedStarterCatalogOnce();
-}
-
-// Pure introspection for the Settings debug overlay - reports but never influences anything
-// above. { difficultyModeOn, currentAsk, searching: {suitCount, elapsedMs} | null,
-// cooldownMsRemaining: number | null }.
-export function getReplenishStatus() {
-  return {
-    difficultyModeOn,
-    currentAsk,
-    searching: pending && searchingSuitCount != null
-      ? { suitCount: searchingSuitCount, elapsedMs: Date.now() - searchStartedAt }
-      : null,
-    cooldownMsRemaining: nextAttemptAt != null ? Math.max(0, nextAttemptAt - Date.now()) : null,
-  };
 }
 
 // ---- Adaptive nudge: a quiet, persisted win/non-win streak that shifts the EFFECTIVE

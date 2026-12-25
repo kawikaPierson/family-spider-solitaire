@@ -23,6 +23,7 @@ export const FACE_DECKS = [
     baseDir: 'assets/cardArt/simplifiedDeck',
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
+    mobileCourtArt: true,
   },
   {
     id: 'aiSimplifiedLarge',
@@ -31,6 +32,7 @@ export const FACE_DECKS = [
     baseDir: 'assets/cardArt/simplifiedDeckLarge',
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
+    mobileCourtArt: true,
   },
   {
     id: 'aiClassic',
@@ -47,6 +49,7 @@ export const FACE_DECKS = [
     baseDir: 'assets/cardArt/darkSimplifiedDeck',
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
+    mobileCourtArt: true,
   },
   {
     id: 'aiDarkSimplifiedLarge',
@@ -55,6 +58,7 @@ export const FACE_DECKS = [
     baseDir: 'assets/cardArt/darkSimplifiedDeckLarge',
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
+    mobileCourtArt: true,
   },
   {
     id: 'aiDarkClassic',
@@ -75,17 +79,30 @@ export const FACE_DECKS = [
     // that sizes the card's own shadow/corners (see ui/styles.css's .card .cardArt rule and
     // cardFaceHtml/faceDeckArtWidthPercent below).
     artSize: { w: 167.0869141, h: 242.6669922 },
+    mobileCourtArt: true,
   },
 ];
+
+// J/Q/K - the only ranks whose source art is large enough (multi-hundred-KB to multi-MB
+// autotraced illustrations, vs. well under 1KB for every other rank) to need a smaller
+// mobile replacement at all - see scripts/generate-mobile-court-art.mjs.
+const COURT_RANKS = new Set([11, 12, 13]);
 
 export function findFaceDeck(id) {
   return FACE_DECKS.find((deck) => deck.id === id) || FACE_DECKS[0];
 }
 
-// Full path to one card's art within the given deck.
-export function cardArtPath(deckId, rank, suit) {
+// Full path to one card's art within the given deck. `preferMobile` (touch devices - see
+// ui/main.js's isCoarsePointerDevice) swaps in the small pre-rendered WebP replacement for a
+// court card's otherwise oversized SVG, for decks that have one (see mobileCourtArt above and
+// scripts/generate-mobile-court-art.mjs) - desktop and every non-court rank are unaffected.
+export function cardArtPath(deckId, rank, suit, { preferMobile = false } = {}) {
   const deck = findFaceDeck(deckId);
-  return `${deck.baseDir}/${deck.filename(rank, suit)}`;
+  const filename = deck.filename(rank, suit);
+  if (preferMobile && deck.mobileCourtArt && COURT_RANKS.has(rank)) {
+    return `${deck.baseDir}/mobile/${filename.replace(/\.svg$/, '.webp')}`;
+  }
+  return `${deck.baseDir}/${filename}`;
 }
 
 // The card slot itself (ui/styles.css's .card) is a fixed 200:280 box.
