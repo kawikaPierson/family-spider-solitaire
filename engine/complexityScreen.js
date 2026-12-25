@@ -1,7 +1,7 @@
 // Portfolio of positive-solvability searches. Score each verified primitive
 // path independently of how the searcher happened to group its actions.
-import {evaluateCandidate,verifyCertificate,orderedDealKey,runStart} from './strategySearch.js';
-export {verifyCertificate,replayCertificate} from './strategySearch.js';
+import {STRATEGIC_IDEAS,evaluateCandidate,verifyCertificate,orderedDealKey,runStart} from './strategySearch.js';
+export {verifyCertificate,replayCertificate,measureOpeningProgress,STRATEGIC_IDEAS,listStrategicIdeas} from './strategySearch.js';
 export const ANALYSIS_VERSION='strategic-portfolio-v1';
 export const SCORE_VERSION='primitive-strategy-cost-v1';
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -99,7 +99,7 @@ export function chooseSimplest(engine,certificates,{weights={}}={}){
   }
   return best;
 }
-export function defaultPlan(suitCount){
+export function classicPlan(suitCount){
   if(![1,2,4].includes(suitCount))throw Error('Invalid suit count');
   // Background time guards, not production latency targets. Callers may extend
   // the plan, tune budget, or pause between attempts. No early success stop.
@@ -109,17 +109,29 @@ export function defaultPlan(suitCount){
     ['all','space-first'],['all','compound-first'],['all','grouped'],['all','balanced']
   ].map(([tier,profile],i)=>({tier,profile,seedOffset:i===7?0x9E3779B9:0,maxMs,maxStates,maxEdges}));
 }
+export function clearSpacePlan(suitCount){
+  return [{...classicPlan(suitCount)[7],profile:'clear-space-first',seedOffset:0}];
+}
+export function defaultPlan(suitCount,mode='extended'){
+  const classic=classicPlan(suitCount),clear=clearSpacePlan(suitCount);
+  if(mode==='classic')return classic;
+  if(mode==='clear-space-first')return clear;
+  if(mode==='extended')return [...classic,...clear];
+  if(mode==='mixed')return [...classic.slice(0,7),...clear];
+  throw Error('Unknown search mode: '+mode);
+}
 function validPlan(plan){
   if(!Array.isArray(plan)||!plan.length)throw Error('Empty strategy plan');
   return clone(plan.map((p,i)=>{
-    if(!['basic','direct','all'].includes(p.tier)||!['balanced','suited-first','space-first','compound-first','grouped'].includes(p.profile))throw Error('Unknown policy at '+i);
+    if(!['basic','direct','all'].includes(p.tier)||!['balanced','suited-first','space-first','compound-first','grouped','clear-space-first'].includes(p.profile))throw Error('Unknown policy at '+i);
     const q={...p,seedOffset:p.seedOffset??0};
+    if(q.finishSuit!==undefined&&typeof q.finishSuit!=='boolean')throw Error('Invalid finishSuit at '+i);
     if(!Number.isSafeInteger(q.seedOffset))throw Error('Invalid seed offset');
     for(const k of ['maxMs','maxStates','maxEdges'])if(!Number.isSafeInteger(q[k])||q[k]<=0)throw Error('Invalid '+k+' at '+i);
     return q;
   }));
 }
-export function createAnalysis(root,{dealSeed=null,suitCount=root.rules?.suitCount,seed=Number.isInteger(dealSeed)?1000+dealSeed:123,weights={},plan=defaultPlan(suitCount)}={}){
+export function createAnalysis(root,{dealSeed=null,suitCount=root.rules?.suitCount,seed=Number.isInteger(dealSeed)?1000+dealSeed:123,weights={},mode='extended',plan=defaultPlan(suitCount,mode)}={}){
   if(![1,2,4].includes(suitCount)||root.rules?.suitCount!==suitCount)throw Error('Expected explicit matching suitCount in state rules');
   if(!Number.isSafeInteger(seed))throw Error('Invalid branch seed');
   return {analysisVersion:ANALYSIS_VERSION,root:clone(root),initialKey:orderedDealKey(root),dealSeed,suitCount,seed:seed>>>0,
@@ -139,13 +151,16 @@ export function advanceAnalysis(engine,job){
   const p=validPlan(job.plan)[job.attempts.length];
   const seed=(job.seed+p.seedOffset)>>>0,source={tier:p.tier,profile:p.profile,seed};
   const r=evaluateCandidate(engine,job.root,{...p,seed,dealSeed:job.dealSeed});
+  if(r.finishSuit)source.finishSuit=true;
+  else if(p.profile==='suited-first')source.finishSuit=false;
   let best=job.best;let complexity=null;
   if(r.status==='proven-solvable'){
     const candidate=assessCertificate(engine,r.certificate,job.weights,source);
     complexity=candidate.complexity;
     if(!best||compare(candidate,best)<0)best=candidate;
   }
-  const attempt={...source,status:r.status,reason:r.reason,elapsedMs:r.elapsedMs,expanded:r.expanded,decisionEdges:r.decisionEdges,complexity};
+  const attempt={...source,status:r.status,reason:r.reason,elapsedMs:r.elapsedMs,expanded:r.expanded,decisionEdges:r.decisionEdges,complexity,openingProgress:r.openingProgress};
+  if(r.finishSuit)attempt.finishStats=r.finishSuit;
   return {...job,attempts:[...job.attempts,attempt],best};
 }
 export function finishAnalysis(job){
@@ -154,7 +169,10 @@ export function finishAnalysis(job){
     analysisComplete:complete,dealSeed:job.dealSeed,suitCount:job.suitCount,scoreKey:scoreIdentity(job.weights),
     attempts:job.attempts,plannedAttempts:job.plan.length,verifiedSolutions:job.attempts.filter(x=>x.status==='proven-solvable').length,
     certificate:job.best?.certificate??null,winningPath:job.best?.certificate.moves??null,complexity:job.best?.complexity??null,
-    source:job.best?.source??null};
+    source:job.best?.source??null,
+    openingProgress:job.best?.certificate.openingProgress??null,
+    strategyTrace:job.best?.certificate.strategyTrace??null,
+    strategyIdeas:[...new Set((job.best?.certificate.strategyTrace??[]).map(x=>x.strategyType))].map(id=>STRATEGIC_IDEAS[id])};
 }
 export function screenStrategicComplexity(engine,root,opts={}){
   let job=createAnalysis(root,opts);

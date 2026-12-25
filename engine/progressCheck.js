@@ -14,7 +14,7 @@
 // hidden cards only ever decrease over the course of real play (nothing un-reveals or
 // un-completes a run), so comparing every reachable state back to the ORIGINAL start's
 // counts - rather than each state to its immediate parent - is equally correct and simpler.
-import { legalMoves, applyMove } from './spiderEngine.js';
+import { legalMoves, applyMove, canDeal } from './spiderEngine.js';
 
 // Guards a busy reachable graph from ever blocking the UI - treated as "assume productive,
 // don't bother the player," never as a false "stuck" the player didn't earn. A wall-clock
@@ -56,6 +56,7 @@ function canonicalKey(state) {
 }
 
 export function hasProductiveMoveAvailable(state) {
+  if (canDeal(state)) return true;
   const rootMoves = legalMoves(state);
   // A deal is always real progress by itself - no need to search anything once one's legal
   // right now. This is the overwhelming majority of the game (every move before the stock
@@ -63,7 +64,7 @@ export function hasProductiveMoveAvailable(state) {
   // entirely rather than relying on the loop below to happen across the 'deal' entry itself -
   // the one case that actually needs the search below is specifically the end-of-stock
   // phase this feature targets, where no deal is available at all.
-  if (rootMoves.some((move) => move.type === 'deal')) return true;
+
 
   const startCompleted = state.completedRuns.length;
   const startHidden = countFaceDown(state);
@@ -71,17 +72,19 @@ export function hasProductiveMoveAvailable(state) {
   const queue = [{ state, moves: rootMoves }];
   const deadline = performance.now() + MAX_SEARCH_MS;
 
-  while (queue.length > 0) {
+  for (let head = 0; head < queue.length; head++) {
     if (performance.now() > deadline) return true;
-    const { state: current, moves } = queue.shift();
+    const { state: current, moves } = queue[head];
+    queue[head] = null;
     for (const move of moves) {
+      if (performance.now() > deadline) return true;
       const next = applyMove(current, move);
       if (next.completedRuns.length > startCompleted || countFaceDown(next) < startHidden) return true;
       const key = canonicalKey(next);
       if (!seen.has(key)) {
         seen.add(key);
-        const nextMoves = legalMoves(next);
-        if (nextMoves.some((m) => m.type === 'deal')) return true; // e.g. a lateral move just filled the last empty column
+        if (canDeal(next)) return true;
+        const nextMoves = legalMoves(next); // e.g. a lateral move just filled the last empty column
         queue.push({ state: next, moves: nextMoves });
       }
     }

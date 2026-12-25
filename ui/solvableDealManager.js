@@ -19,29 +19,25 @@ import {
   makeCacheEntry,
   adapterEngine,
   GENERATION_RULES,
-  seedFromStarterCatalog,
+  seedFromStarterCatalog, hasSeededCatalog,
   BAND_COUNT,
 } from '../engine/difficultyDealCache.js';
 
-// A brand-new install has nothing in its pools yet - seed them once from the bundled starter
-// catalog (scripts/generate-starter-deals.mjs's output) so New Game has real material right
-// away instead of waiting on the background worker's first (sometimes slow) results. Marked
-// as attempted regardless of outcome, so a missing/corrupt asset or an offline first load
-// isn't retried on every single page load forever - the background worker fills any gaps
-// either way (down to whatever the catalog originally shipped with - see
-// difficultyDealCache.js's own baseline tracking).
-const STARTER_SEEDED_KEY = 'spiderSolitaire.starterDealsSeeded.v1';
-async function seedStarterCatalogOnce() {
-  try {
-    if (localStorage.getItem(STARTER_SEEDED_KEY)) return;
-    localStorage.setItem(STARTER_SEEDED_KEY, 'true');
-    const response = await fetch(new URL('../assets/starterDifficultyDeals.json', import.meta.url));
-    if (!response.ok) return;
-    seedFromStarterCatalog(await response.json());
-  } catch {
-    // Missing asset, offline on first load, corrupt JSON, localStorage unavailable, etc. -
-    // the background worker still fills the pools eventually either way.
+// New Game can await the first read, but never a solver. No first-load
+// race, and no permanent "seeded" flag if a fetch fails.
+let starterRead = null;
+export function initializeDifficultyPools() {
+  if (hasSeededCatalog()) return Promise.resolve();
+  if (!starterRead) {
+    starterRead = fetch(new URL('../assets/starterDifficultyDeals.json', import.meta.url))
+      .then(response => {
+        if (!response.ok) throw new Error('Starter catalog unavailable');
+        return response.json();
+      })
+      .then(seedFromStarterCatalog)
+      .catch(() => { starterRead = null; });
   }
+  return starterRead;
 }
 
 // Below this point on the 0-100 slider, every deal comes from the verified pool - the chance
@@ -99,13 +95,19 @@ export function setDifficultyMode(enabled) {
   if (!enabled) cancelReplenishing();
 }
 
-// Deliberately NOT terminating an in-flight search when the tab/app backgrounds - the
-// portfolio search only reports once ALL of its attempts finish (see complexityScreen.js's
-// defaultPlan/screenStrategicComplexity), so killing it mid-run would throw away a winning
-// path it may already have found. maybeReplenish's own `document.hidden` check already stops
-// any NEW search from starting while hidden; an already-running one just keeps running
-// (bounded by its own maxMs/maxStates/maxEdges budgets) and reports normally whenever it
-// finishes, visible or not.
+// Don't keep a mobile device awake for speculative work. An explicit
+// request for help also takes precedence over a background refill.
+let searchingForPlayer = false;
+export function suspendReplenishment(suspended) {
+  searchingForPlayer = suspended;
+  if (suspended) cancelReplenishing();
+  else if (currentAsk) maybeReplenish(currentAsk.suitCount, currentAsk.sliderValue);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelReplenishing();
+  else if (currentAsk) maybeReplenish(currentAsk.suitCount, currentAsk.sliderValue);
+});
 
 // Clears the in-flight-search bookkeeping and schedules the usual mandatory break before
 // trying again - shared by both a clean 'result' and a 'crash'/hard 'error', so neither one
@@ -122,38 +124,31 @@ function finishSearch() {
 
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker(new URL('./solvabilityWorker.js', import.meta.url), { type: 'module' });
-  worker.addEventListener('message', (event) => {
-    const { type, suitCount, seed, result, message, stack } = event.data ?? {};
-    if (type === 'crash') {
-      // The worker caught its own exception and reported it - see solvabilityWorker.js's own
-      // try/catch. Logged in full here since this is the one place that actually has it.
-      console.error(`[difficulty worker] suit=${suitCount} crashed: ${message}`, stack ?? '');
+  const instance = new Worker(new URL('./solvabilityWorker.js', import.meta.url), { type: 'module' });
+  worker = instance;
+  const fail = () => {
+    if (worker !== instance || !pending) return;
+    terminateWorker();
+    finishSearch();
+  };
+  instance.addEventListener('message', ({ data }) => {
+    if (instance !== worker || !pending) return;
+    if (data?.type === 'crash') return fail();
+    if (data?.type !== 'result') return;
+    const { suitCount, seed, result } = data;
+    try {
+      if (suitCount !== searchingSuitCount) throw new Error('Unexpected suit count');
+      if (result.status === 'proven-solvable') {
+        addVerifiedIfNeeded(suitCount, makeCacheEntry(adapterEngine, result));
+      } else if (result.analysisComplete) {
+        addUnverifiedIfNeeded(suitCount, { seed, rules: GENERATION_RULES(suitCount), suitCount, generatedAt: Date.now() });
+      }
       finishSearch();
-      return;
-    }
-    if (type !== 'result') return;
-    if (result.status === 'proven-solvable') {
-      // Lands in whatever band its own complexity actually places it in - not necessarily
-      // the one that was depleted when this search started - and is kept as long as THAT
-      // band still has room. A search chasing one thin band opportunistically keeps a
-      // result that happens to fit a different one too, rather than discarding it.
-      addVerifiedIfNeeded(suitCount, makeCacheEntry(adapterEngine, result, {}));
-    } else if (result.analysisComplete) {
-      addUnverifiedIfNeeded(suitCount, { seed, rules: GENERATION_RULES(suitCount), suitCount, generatedAt: Date.now() });
-    }
-    finishSearch();
+    } catch { fail(); }
   });
-  // Fires if the worker dies in a way that never reaches its own try/catch - e.g. actually
-  // running out of memory, or the module failing to load/parse in the first place. Without
-  // this listener, that's a silently-dropped ErrorEvent and `pending` stays stuck true
-  // forever; logging it here is the main thread's only way to ever see what happened.
-  worker.addEventListener('error', (event) => {
-    console.error(`[difficulty worker] hard error (suit=${searchingSuitCount}): ${event.message}`, event);
-    terminateWorker(); // this worker instance may be in a broken state - next search gets a fresh one
-    finishSearch();
-  });
-  return worker;
+  instance.addEventListener('error', fail);
+  instance.addEventListener('messageerror', fail);
+  return instance;
 }
 
 // The one entry point that can actually start a search. Checks the CURRENT state of the
@@ -165,21 +160,21 @@ function maybeReplenish(suitCount, sliderValue) {
   // breakTimeoutHandle (not just pending) - pending is already false for the whole
   // mandatory-break window after a search finishes (see finishSearch), so without this a
   // call landing during that window would start a second search before the break was up.
-  if (!difficultyModeOn || document.hidden || pending || breakTimeoutHandle) return;
-  const band = Math.min(BAND_COUNT - 1, Math.floor(sliderValue / 25));
+  if (!difficultyModeOn || searchingForPlayer || document.hidden || pending || breakTimeoutHandle) return;
+  const band = Math.min(BAND_COUNT - 1, Math.floor(sliderValue / UNVERIFIED_BAND_START * BAND_COUNT));
   const short = band === BAND_COUNT - 1
     ? verifiedBandDepleted(suitCount, band) || unverifiedDepleted(suitCount)
     : verifiedBandDepleted(suitCount, band);
   if (!short) return;
   pending = true;
   searchingSuitCount = suitCount;
-  getWorker().postMessage({ type: 'fill', suitCount });
-}
-
-// Call once at app startup - just the one-time starter-catalog seed. Deliberately doesn't
-// also kick off any background search by itself; see maybeReplenish/pickDealForDifficulty.
-export async function initializeDifficultyPools() {
-  await seedStarterCatalogOnce();
+  try {
+    getWorker().postMessage({ type: 'fill', suitCount });
+  } catch {
+    // Some browsers reject module workers or block them in private mode.
+    terminateWorker();
+    finishSearch();
+  }
 }
 
 // ---- Adaptive nudge: a quiet, persisted win/non-win streak that shifts the EFFECTIVE

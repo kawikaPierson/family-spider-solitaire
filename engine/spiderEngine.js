@@ -104,6 +104,7 @@ function findMovableRunStart(column) {
 // True if the cards from `startIndex` to the end of `column` are all face-up and form a
 // valid same-suit descending run - i.e. a legal group to pick up and move together.
 function isValidPickup(column, startIndex) {
+  if (!Number.isInteger(startIndex)) return false;
   if (startIndex < 0 || startIndex >= column.length) return false;
   if (!column[startIndex].faceUp) return false;
   return startIndex >= findMovableRunStart(column);
@@ -129,14 +130,29 @@ function destinationAccepts(destination, card) {
 // destination column) combination that the rules allow, plus a "deal" move when the stock
 // still has cards and the empty-column rule permits dealing right now.
 export function legalMoves(state) {
+  return enumerateMoves(state, false);
+}
+
+// The solver only considers complete movable runs. Avoid allocating every
+// possible suffix in a long run just to filter those moves out again.
+export function legalWholeRunMoves(state) {
+  return enumerateMoves(state, true);
+}
+
+export function canDeal(state) {
+  return state.stock.length >= COLUMN_COUNT &&
+    (state.rules.allowDealOnEmptyColumn || state.columns.every(c => c.length));
+}
+
+function enumerateMoves(state, wholeOnly) {
   const moves = [];
-  const { columns, stock, rules } = state;
+  const { columns } = state;
 
   for (let from = 0; from < COLUMN_COUNT; from++) {
     const column = columns[from];
     if (column.length === 0) continue;
     const movableStart = findMovableRunStart(column);
-    for (let cardIndex = movableStart; cardIndex < column.length; cardIndex++) {
+    for (let cardIndex = movableStart; cardIndex < column.length && (!wholeOnly || cardIndex === movableStart); cardIndex++) {
       const movingCard = column[cardIndex];
       for (let to = 0; to < COLUMN_COUNT; to++) {
         if (to === from) continue;
@@ -147,13 +163,7 @@ export function legalMoves(state) {
     }
   }
 
-  if (stock.length > 0) {
-    const anyColumnEmpty = columns.some((column) => column.length === 0);
-    if (rules.allowDealOnEmptyColumn || !anyColumnEmpty) {
-      moves.push({ type: 'deal' });
-    }
-  }
-
+  if (canDeal(state)) moves.push({ type: 'deal' });
   return moves;
 }
 
@@ -208,6 +218,10 @@ export function applyMove(state, move) {
   }
 
   const { from, cardIndex, to } = move;
+  if (move.type !== 'move' || !Number.isInteger(from) || !Number.isInteger(to) ||
+      from < 0 || from >= COLUMN_COUNT || to < 0 || to >= COLUMN_COUNT) {
+    throw new Error('Invalid transfer');
+  }
   const column = state.columns[from];
   if (!column || !isValidPickup(column, cardIndex) || to === from) {
     throw new Error('Illegal move: pickup is not a valid same-suit descending run');
@@ -232,7 +246,7 @@ export function applyMove(state, move) {
 // Deals one card face-up onto every column from the stock (the standard Spider stock deal).
 // Re-validates the empty-column rule itself, same defensive principle as applyMove.
 export function dealStock(state) {
-  if (state.stock.length === 0) {
+  if (state.stock.length < COLUMN_COUNT) {
     throw new Error('Illegal deal: stock is empty');
   }
   const anyColumnEmpty = state.columns.some((column) => column.length === 0);
@@ -240,10 +254,10 @@ export function dealStock(state) {
     throw new Error('Illegal deal: a column is empty and the empty-column deal rule is off');
   }
 
-  const stock = state.stock.slice();
+  const stock = state.stock.slice(COLUMN_COUNT);
   let completedRuns = state.completedRuns;
-  const columns = state.columns.map((column) => {
-    const dealtCard = { ...stock.shift(), faceUp: true };
+  const columns = state.columns.map((column, index) => {
+    const dealtCard = { ...state.stock[index], faceUp: true };
     const result = stabilizeColumn(column.concat(dealtCard), completedRuns);
     completedRuns = result.completedRuns;
     return result.column;

@@ -1,36 +1,47 @@
-// Background deal generator for "Choose difficulty" (see solvableDealManager.js, which owns
-// this worker). Runs off the main thread so the human-like strategic-complexity portfolio -
-// up to ~90s worst case for a 4-suit deal, per its own defaultPlan budgets - never freezes
-// gameplay. Module worker, not classic - this just imports the same pure engine/screen
-// modules the main thread uses, no second implementation to keep in sync.
-//
-// One 'fill' message -> one full portfolio analysis -> one result. No internal retry loop -
-// the manager decides whether the result was actually useful (fills a thin verified band, or
-// the unverified pool) and asks again if not.
+// One job at a time. A background fill scores all nine attempts. An explicit
+// request for the current game stops at the first verified win.
 import { createGame } from '../engine/spiderEngine.js';
-import { screenStrategicComplexity } from '../engine/complexityScreen.js';
+import { defaultPlan, screenStrategicComplexity } from '../engine/complexityScreen.js';
+import { evaluateCandidate } from '../engine/strategySearch.js';
 import { adapterEngine, GENERATION_RULES } from '../engine/difficultyDealCache.js';
 
 function randomSeed() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
-  return `${Date.now()}-${Math.random()}`;
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 }
 
-self.onmessage = (event) => {
-  const { type, suitCount } = event.data ?? {};
-  if (type !== 'fill') return;
+function findSolution(seed, rules) {
+  const root = createGame(seed, rules);
+  const deadline = performance.now() + 12000;
+  let count = 0;
+  for (const pass of defaultPlan(rules.suitCount)) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    const result = evaluateCandidate(adapterEngine, root, {
+      ...pass, seed: (123 + pass.seedOffset) >>> 0,
+      maxMs: Math.min(remaining, 1800),
+      maxStates: Math.min(pass.maxStates, 12000)
+    });
+    self.postMessage({ type: 'progress', count: ++count });
+    if (result.certificate) return result.certificate;
+  }
+  return null;
+}
+
+self.onmessage = ({ data }) => {
   try {
-    const seed = randomSeed(); // deck shuffle seed (string) - spiderEngine's own seededShuffle
-    const dealSeed = Math.floor(Math.random() * 1e9); // the search's own branch-order RNG seed (integer)
-    const root = createGame(seed, GENERATION_RULES(suitCount));
-    const result = screenStrategicComplexity(adapterEngine, root, { dealSeed, suitCount });
-    self.postMessage({ type: 'result', suitCount, seed, result });
+    if (data?.type === 'solve') {
+      const certificate = findSolution(data.seed, data.rules);
+      self.postMessage({ type: 'solution', certificate });
+    } else if (data?.type === 'fill') {
+      const { suitCount } = data;
+      const seed = randomSeed();
+      const root = createGame(seed, GENERATION_RULES(suitCount));
+      const result = screenStrategicComplexity(adapterEngine, root, {
+        dealSeed: Math.floor(Math.random() * 1e9), suitCount
+      });
+      self.postMessage({ type: 'result', suitCount, seed, result });
+    }
   } catch (err) {
-    // Surfaces whatever actually went wrong (e.g. a stack overflow deep in the DFS) as a
-    // structured message the main thread can log in full, rather than this just showing up
-    // as an opaque worker 'error' event with no real detail - see solvableDealManager.js's
-    // own 'error' listener, which is the other half of this (an error event is what fires
-    // if the worker dies in a way that never even reaches this catch, e.g. an actual OOM).
-    self.postMessage({ type: 'crash', suitCount, message: String(err?.message ?? err), stack: err?.stack ?? null });
+    self.postMessage({ type: 'crash', message: String(err) });
   }
 };

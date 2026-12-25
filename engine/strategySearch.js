@@ -21,12 +21,22 @@ export function orderedDealKey(s){
 function makeKeyer(root){
   const suits=new Map();for(const c of [...root.columns.flat(),...root.stock])if(!suits.has(c.suit))suits.set(c.suit,suits.size);
   const enc=c=>String.fromCharCode(256+c.rank-1+13*suits.get(c.suit)+(up(c)?52:0));
+  // Immutable columns are shared across sibling positions. A weak cache
+  // avoids re-encoding unchanged cards without retaining discarded boards.
+  const columns=new WeakMap();
+  const stocks=new WeakMap();
   return s=>{
     const n=s.columns.length;
+    let lanes=stocks.get(s.stock);
+    if(!lanes){
+      lanes=Array(n).fill('');
+      for(let i=0;i<s.stock.length;i++)lanes[i%n]+=enc(s.stock[i]);
+      stocks.set(s.stock,lanes);
+    }
     const t=s.columns.map((col,i)=>{
-      let k=col.map(enc).join('')+'!';
-      for(let j=i;j<s.stock.length;j+=n)k+=enc(s.stock[j]);
-      return k;
+      let k=columns.get(col);
+      if(k===undefined){k=col.map(enc).join('')+'!';columns.set(col,k);}
+      return k+lanes[i];
     });
     return (s.completed??s.completedRuns?.length)+'|'+t.sort().join('|');
   };
@@ -46,8 +56,9 @@ function suffixLength(a,bySuit){
   return a.length-i;
 }
 function wholeMoves(engine,s){
+  if(engine.legalWholeRunMoves)return engine.legalWholeRunMoves(s);
   const starts=s.columns.map(runStart);
-  return (engine.legalWholeRunMoves??engine.legalMoves)(s).filter(m=>m.type==='deal'||(m.type==='move'&&startOf(m)===starts[m.from]));
+  return engine.legalMoves(s).filter(m=>m.type==='deal'||(m.type==='move'&&startOf(m)===starts[m.from]));
 }
 const isJoin=(s,m)=>m.type==='move'&&s.columns[m.to].length&&s.columns[m.to].at(-1).suit===s.columns[m.from][startOf(m)].suit;
 function findTransfer(engine,s,from,to){
@@ -163,6 +174,231 @@ function weight(s,m,profile){
   return w;
 }
 const steps=m=>m.type==='macro'?m.steps:[m];
+// Shared vocabulary for search and replay. Prompts describe a goal, not a
+// promise that the goal is optimal, or that a particular card will turn up.
+export const STRATEGIC_IDEAS=Object.freeze(Object.fromEntries([
+  ['build','Build Runs','Which cards can you join in the same suit?'],
+  ['reveal','Reveal Cards','Which move turns over a hidden card?'],
+  ['free','Free Column','Can you empty a column and keep a suited run together?'],
+  ['space','Use Space','Which run could you move into the open column?'],
+  ['unblock','Unblock Cards','Can you uncover a card you can use for a suited join?'],
+  ['reorganize','Reorganize Runs','Where can you move this run to make room for another?'],
+  ['untangle','Untangle Suits','Can you separate the suits in this stack?'],
+  ['complete','Complete Run','Can you finish a king-to-ace run in one suit?'],
+  ['prepareDeal','Prepare Deal','Which cards could you move into the last open column?'],
+  ['deal','Deal Cards','What new moves will the next row open up?'],
+  ['saveSpot','Save a Spot','Which other run needs that landing card first?'],
+  ['splitRun','Split a Run','Can part of this run make a longer suited run elsewhere?'],
+  ['borrowSpace','Borrow Space','Can you park a run, make a join and get the space back?'],
+  ['reopenSpace','Reopen Space','Which column can you clear again after the deal?'],
+  ['finishSuit','Finish a Suit','Which pieces of this suit can you join to finish it?']
+].map(([id,caption,prompt])=>[id,Object.freeze({strategyType:id,caption,prompt})])));
+export const CLEAR_SPACE_PROFILE='clear-space-first';
+const openCount=s=>s.columns.reduce((n,a)=>n+Number(!a.length),0);
+const completedCount=s=>s.completed??s.completedRuns?.length;
+const startCard=(s,m)=>s.columns[m.from][startOf(m)];
+const actionKey=m=>steps(m).map(x=>x.type==='deal'?'D':x.from+':'+startOf(x)+':'+x.to).join('/');
+const hasSuitInSight=(s,suit)=>{
+  let ranks=0;
+  for(const a of s.columns)for(const c of a)if(up(c)&&c.suit===suit)ranks|=1<<(c.rank-1);
+  return ranks===8191;
+};
+// Only look at the exposed tableau for landing options. A buried card, a
+// second copy, or a stock card isn't a legal alternative right now.
+export function needsLanding(s,m){
+  if(m.type!=='move'||!s.columns[m.to].length)return false;
+  for(let i=0;i<s.columns.length;i++){
+    const a=s.columns[i],k=runStart(a);
+    if(i===m.from||i===m.to||k!==0||!a.length)continue;
+    if(a[0].rank+1!==s.columns[m.to].at(-1).rank)continue;
+    if(!s.columns.some((b,j)=>j!==i&&j!==m.to&&b.length&&b.at(-1).rank===a[0].rank+1))return true;
+  }
+  return false;
+}
+function savesSpot(s,m,whole){
+  if(!s.columns[m.to].length||startOf(m)!==0)return false;
+  if(whole.some(o=>o.type==='move'&&o.from===m.from&&o.to!==m.to&&s.columns[o.to].length))return false;
+  return whole.some(o=>o.type==='move'&&o.to===m.to&&o.from!==m.from&&isJoin(s,o));
+}
+// Temporary parking is only expanded into a compound play if the borrowed
+// column is returned, not just when a different empty takes its place.
+function borrowMoves(engine,s,whole,empty){
+  if(empty<0)return [];
+  const out=[];
+  for(const park of whole){
+    if(park.type!=='move'||park.to!==empty||startOf(park)===0)continue;
+    const base=s.columns[park.from][startOf(park)-1];
+    if(!up(base))continue;
+    const first=applySequence(engine,s,[park]);
+    for(const join of wholeMoves(engine,first)){
+      if(join.type!=='move'||join.from!==park.from||join.to===empty||!isJoin(first,join))continue;
+      const after=applySequence(engine,first,[join]);
+      const restore=wholeMoves(engine,after).find(x=>x.type==='move'&&x.from===empty&&
+        x.to!==park.from&&isJoin(after,x));
+      if(!restore)continue;
+      const end=applySequence(engine,after,[restore]);
+      if(end.columns[empty].length||openCount(end)<openCount(s))continue;
+      out.push({type:'macro',kind:'borrow-space',steps:[park,join,restore]});
+      break;
+    }
+  }
+  return out;
+}
+// Compare the actual net effect of each candidate, including automatic
+// completions. The fast path for single moves doesn't allocate board copies.
+function describeAction(engine,s,action,whole){
+  const sequence=steps(action),m=sequence[0],before=openCount(s);
+  if(m.type==='deal')return {strategyType:'deal',spaceGain:0,suitedJoins:0,joinedLength:0,reveals:0,completions:0,rank:[-2]};
+  const a=s.columns[m.from],b=s.columns[m.to],i=startOf(m),same=isJoin(s,m);
+  let spaceGain=Number(i===0)-Number(!b.length),suitedJoins=Number(!!same);
+  let joinedLength=same?suffixLength(b,true)+a.length-i:0;
+  let reveals=Number(i>0&&!up(a[i-1])),completions=0,after=s;
+  const split=i>runStart(a),blocked=needsLanding(s,m);
+  if(sequence.length>1||joinedLength===13){
+    suitedJoins=0;joinedLength=0;reveals=0;
+    for(const step of sequence){
+      if(step.type==='move'){
+        const src=after.columns[step.from],at=startOf(step);
+        if(at&&!up(src[at-1]))reveals++;
+        if(isJoin(after,step)){
+          suitedJoins++;
+          joinedLength=Math.max(joinedLength,suffixLength(after.columns[step.to],true)+src.length-at);
+        }
+      }
+      after=applySequence(engine,after,[step]);
+    }
+    spaceGain=openCount(after)-before;
+    completions=completedCount(after)-completedCount(s);
+  }
+  const prepare=action.kind==='prepare-deal';
+  // Look one legal deal ahead only for deciding how to fill a last gap.
+  // Check if the same column could immediately be cleared, never just
+  // assume that a clean column stays playable after the deal.
+  const clean=prepare&&after.columns[m.to].length>0&&runStart(after.columns[m.to])===0&&
+    after.columns.some((col,j)=>j!==m.to&&col.length&&col.at(-1).rank===after.columns[m.to][0].rank+1);
+  const save=savesSpot(s,m,whole);
+  const finish=joinedLength>=8&&same&&hasSuitInSight(s,startCard(s,m).suit);
+  const strategyType=prepare?(clean?'reopenSpace':'prepareDeal'):
+    completions?'complete':action.kind==='borrow-space'||action.kind==='rotate'?'borrowSpace':
+    split?'splitRun':save?'saveSpot':spaceGain>0?'free':finish?'finishSuit':
+    action.kind==='uncover-join'?'unblock':same?'build':reveals?'reveal':!b.length?'space':'reorganize';
+  // One-step progress towards space: expose a whole movable column, not a
+  // guess about the next hidden card. A split does not itself expose one.
+  const closer=Number(i>0&&!split&&up(a[i-1])&&runStart(a.slice(0,i))===0);
+  const penalty=(!same&&b.length)?suffixLength(b,true):0;
+  const rank=prepare?[-1,Number(clean),-a.length+i]:[
+    spaceGain,Number(suitedJoins>0),completions,Number(!blocked),closer,
+    Number(finish),joinedLength,reveals,Number(save),-penalty
+  ];
+  return {strategyType,spaceGain,suitedJoins,joinedLength,reveals,completions,rank};
+}
+function compareRank(a,b){
+  for(let i=0;i<a.rank.length;i++){const d=b.rank[i]-a.rank[i];if(d)return d;}
+  return 0;
+}
+// Public inspection API: return ranked goals and their legal primitive steps
+// without running a search, changing the board or exposing hidden cards.
+export function listStrategicIdeas(engine,s,{tier='all',profile=CLEAR_SPACE_PROFILE}={}){
+  const choices=rankedActions(engine,s,tier,profile);
+  return choices.map(({action,rank,...facts})=>({...facts,...STRATEGIC_IDEAS[facts.strategyType],steps:clone(steps(action))}));
+}
+function rankedActions(engine,s,tier,profile){
+  const raw=strategicMoves(engine,s,tier),whole=wholeMoves(engine,s);
+  const clear=profile===CLEAR_SPACE_PROFILE;
+  if(clear&&tier==='all'){
+    const empty=s.columns.findIndex(a=>!a.length);
+    raw.push(...borrowMoves(engine,s,whole,empty));
+    // Splitting is only a candidate when the receiving run becomes longer
+    // than the entire original suited suffix. No arbitrary reshuffles.
+    for(const m of engine.legalMoves(s)){
+      if(m.type!=='move'||!isJoin(s,m))continue;
+      const a=s.columns[m.from],i=startOf(m),k=runStart(a);
+      if(i>k&&suffixLength(s.columns[m.to],true)>i-k)raw.push(m);
+    }
+    // Allow a clean run to fill the last gap even when the old policy had
+    // no preparation macro for it (e.g. it reveals a hidden card).
+    if(openCount(s)===1&&s.stock.length&&!whole.some(m=>m.type==='deal')){
+      for(const m of whole){
+        if(m.type!=='move'||m.to!==empty||startOf(m)===0)continue;
+        const after=applySequence(engine,s,[m]);
+        if(openCount(after)===0&&wholeMoves(engine,after).some(x=>x.type==='deal'))
+          raw.push({type:'macro',kind:'prepare-deal',steps:[m,{type:'deal'}]});
+      }
+    }
+  }
+  const seen=new Set(),choices=[];
+  for(const action of raw){
+    const key=actionKey(action);
+    if(seen.has(key))continue;
+    seen.add(key);
+    choices.push({action,...describeAction(engine,s,action,whole)});
+  }
+  if(clear)choices.sort(compareRank);
+  return choices;
+}
+
+// A targeted search rather than a bonus to long joins.
+// Only visible ranks, whole runs and legal parking. No stock deals,
+// no random moves. Stop at the first actual removal of the target suit.
+// The normal suited-first search still gets its full turn. This probes
+// only positions in which the target suit is already visible. There is
+// no extra work quota for a pass or a probe. Limit each example to 12
+// primitive moves for readability. The three best candidates
+// per layer are a move-selection heuristic, not an exhaustive search.
+function finishCandidates(engine,s,ctx,positionKey){
+ if(!Array.isArray(s.completedRuns))return [];
+ const mask=new Map();
+ for(const col of s.columns)for(const c of col)if(up(c))mask.set(c.suit,(mask.get(c.suit)??0)|(1<<(c.rank-1)));
+ const out=[];
+ for(const [suit,bits] of mask){
+  if(bits!==8191)continue;
+  const key=positionKey+'|'+suit;
+  if(ctx.missed.has(key))continue;
+  const before=s.completedRuns.filter(x=>x===suit).length;
+  const seen=new Set([key]);let front=[{s,path:[]}],found=null;
+  ctx.probes++;
+  for(let depth=0;depth<12&&front.length&&!found;depth++){
+   const children=[];
+   for(const node of front){
+    if(found)break;
+    if(ctx.stopped())return [];
+    ctx.inner++;
+    const p=node.s,empty=p.columns.findIndex(c=>!c.length);
+    for(let i=0;i<10&&!found;i++){
+     const col=p.columns[i],k=runStart(col);
+     if(k===col.length)continue;
+     const card=col[k],base=col[k-1],target=card.suit===suit,uncover=!!base&&up(base)&&base.suit===suit;
+     for(let j=0;j<10;j++){
+      const b=p.columns[j];
+      if(i===j||!b.length&&j!==empty)continue;
+      if(b.length&&b.at(-1).rank!==card.rank+1)continue;
+      const join=target&&b.length&&b.at(-1).suit===suit;
+      if(!join&&!uncover&&!(target&&!b.length&&k>0))continue;
+      if(!b.length&&!k)continue;
+      const m={type:'move',from:i,to:j,cardIndex:k};
+      const q=applySequence(engine,p,[m],true);
+      if(q.completedRuns.length>p.completedRuns.length&&q.completedRuns.filter(x=>x===suit).length>before){
+        found={type:'macro',kind:'finish-suit',suit,steps:node.path.concat(m)};break;
+      }
+      const k2=ctx.keyer(q)+'|'+suit;
+      if(seen.has(k2))continue;
+      seen.add(k2);
+      let links=0,exposed=0,max=0;
+      for(const a of q.columns){
+       if(a.length&&a.at(-1).suit===suit){const length=a.length-runStart(a);exposed+=length;max=Math.max(max,length);links+=length-1;}
+      }
+      const value=5*links+2*exposed+max+2*openCount(q)+Number(!!join)*3;
+      children.push({s:q,path:node.path.concat(m),value});
+     }
+    }
+   }
+   front=children.sort((a,b)=>b.value-a.value).slice(0,3);
+  }
+  if(found){ctx.finished++;out.push(found)}else ctx.missed.add(key);
+ }
+ return out;
+}
+
 function validateRoot(s){
   if(!s||!Array.isArray(s.columns)||s.columns.length!==10||!Array.isArray(s.stock)||s.stock.length%10!==0)throw Error('Expected 10 bottom-to-top tableau columns and flat stock in deal order');
   const completed=s.completed??s.completedRuns?.length;
@@ -191,6 +427,58 @@ export function verifyCertificate(engine,cert,root=cert?.initialState){
     return {ok:true,finalState:state,moveCount:cert.moves.length};
   }catch{return {ok:false,reason:'invalid-certificate'};}
 }
+// An opening is the exact prefix BEFORE the first stock deal. Count tangible
+// accomplishments separately from moves. A card can be revealed at most once.
+export function measureOpeningProgress(engine,certificate){
+  const initial=certificate.initialState;
+  let state=initial, moves=0, revealed=0, freed=0, peak=openCount(state);
+  const hidden=initial.columns.reduce((n,a)=>n+a.filter(c=>!up(c)).length,0);
+  const longest=s=>Math.max(0,...s.columns.map(a=>suffixLength(a,true)));
+  let peakRun=longest(state);
+  const links=s=>s.columns.reduce((n,a)=>n+a.reduce((k,c,i)=>{
+    const prev=a[i-1];
+    return k+Number(!!prev&&up(prev)&&up(c)&&prev.suit===c.suit&&prev.rank===c.rank+1);
+  },0),0);
+  for(const m of certificate.moves){
+    if(m.type==='deal')break;
+    const next=engine.apply(state,clone(m));
+    for(let j=0;j<next.columns.length;j++){
+      if(state.columns[j].length&&!next.columns[j].length)freed++;
+    }
+    peak=Math.max(peak,openCount(next));peakRun=Math.max(peakRun,longest(next));state=next;moves++;
+  }
+  // A completed run may itself uncover another hidden card. Count the
+  // difference in hidden cards, not just flips on the source column.
+  revealed=hidden-state.columns.reduce((n,a)=>n+a.filter(c=>!up(c)).length,0);
+  const runsCompleted=completedCount(state)-completedCount(initial);
+  const suitedLinksGained=links(state)-links(initial)+12*runsCompleted;
+  // A simple, auditable measure: fraction of the opening hidden cards turned
+  // over. Not a win probability or a replacement for the difficulty score.
+  return {movesBeforeFirstDeal:moves,firstDealIndex:moves<certificate.moves.length?moves:null,
+    hiddenAtStart:hidden,cardsRevealed:revealed,hiddenRemaining:hidden-revealed,
+    revealPercent:hidden?Math.round(1000*revealed/hidden)/10:null,
+    columnsFreed:freed,peakEmptyColumns:peak,emptyColumnsBeforeDeal:openCount(state),
+    runsCompleted,longestSuitedRun:longest(state),peakSuitedRun:peakRun,suitedLinksGained};
+}
+// Worked examples are stored as short primitive move ranges, not snapshots.
+function traceIdeas(engine,root,actions){
+  const trace=[];let s=root,index=0;
+  for(const action of actions){
+    const count=steps(action).length;
+    if(action.kind==='finish-suit'){
+      trace.push({startIndex:index,endIndex:index+count-1,strategyType:'finishSuit',suit:action.suit});
+      s=applySequence(engine,s,steps(action),true);index+=count;continue;
+    }
+    const facts=describeAction(engine,s,action,wholeMoves(engine,s));
+    const last=trace.at(-1);
+    if(last&&last.strategyType===facts.strategyType&&['build','reveal','free'].includes(facts.strategyType)){
+      last.endIndex+=count;
+    }else trace.push({startIndex:index,endIndex:index+count-1,strategyType:facts.strategyType});
+    s=applySequence(engine,s,steps(action),true);index+=count;
+  }
+  return trace;
+}
+
 function makeCertificate(engine,root,moves,opts){
   const initialState=clone(root),initialKey=orderedDealKey(root);
   const path=clone(moves);let state=clone(initialState);
@@ -211,6 +499,8 @@ export function evaluateCandidate(engine,root,opts={}){
   const seed=opts.seed??(Number.isInteger(opts.dealSeed)?1000+opts.dealSeed:123),rng=rngOf(seed),keyer=makeKeyer(root);
   const clock=opts.clock??now, start=clock(),wallStart=now(),profile=opts.profile??'balanced',tier=opts.tier??'all',seen=new Set(),frames=[];
   const metrics={policyVersion:POLICY_VERSION,profile,tier,seed,maxMs,maxStates,maxEdges,expanded:0,decisionEdges:0,automaticMoves:0,macroEdges:0,duplicateStates:0,bestCompleted:0};
+  const finishOn=profile==='suited-first'&&tier==='all'&&opts.finishSuit!==false;
+  const ctx=finishOn?{keyer,missed:new Set(),probes:0,inner:0,finished:0,stopped:()=>Boolean(budget())}:null;
   let win=null,winningActions=null,reason='restricted-policy-exhausted';
   function budget(){if(clock()-start>=maxMs)return 'time-budget';if(metrics.decisionEdges>=maxEdges)return 'edge-budget';return null;}
   function enter(state,edge,actions){
@@ -221,13 +511,21 @@ export function evaluateCandidate(engine,root,opts={}){
       const cutoff=budget();if(cutoff){reason=cutoff;return;}
       const k=keyer(state);
       if(local.has(k)){return;}local.add(k);
-      const legal=strategicMoves(engine,state,tier),m=automatic(state,legal,profile);
+      const clear=profile===CLEAR_SPACE_PROFILE;
+      const legal=clear?rankedActions(engine,state,tier,profile).map(x=>x.action):strategicMoves(engine,state,tier);
+      // A suited join is not compulsory: compare it with freeing space first.
+      // A successful finish is a candidate, not an irreversible move.
+      // Keep the normal alternatives and their seeded order for backtracking.
+      const finishing=ctx?finishCandidates(engine,state,ctx,k):[];
+      const interrupted=ctx&&budget();if(interrupted){reason=interrupted;return;}
+      const m=finishing.length?null:clear?(legal.length===1?legal[0]:null):automatic(state,legal,profile);
       if(m){state=applySequence(engine,state,steps(m));edge.push(...steps(m));actions.push(m);metrics.automaticMoves++;continue;}
-      if(!legal.length)return;
+      if(!legal.length&&!finishing.length)return;
       if(seen.has(k)){metrics.duplicateStates++;return;}
       if(seen.size>=maxStates){reason='state-budget';return;}
       seen.add(k);metrics.expanded++;
-      const ordered=legal.map((m,i)=>({m,i,p:-Math.log(Math.max(rng(),Number.MIN_VALUE))/weight(state,m,profile)})).sort((a,b)=>a.p-b.p||a.i-b.i).map(x=>x.m);
+      const ordered=clear?legal:legal.map((m,i)=>({m,i,p:-Math.log(Math.max(rng(),Number.MIN_VALUE))/weight(state,m,profile)})).sort((a,b)=>a.p-b.p||a.i-b.i).map(x=>x.m);
+      if(finishing.length)ordered.unshift(...finishing);
       frames.push({state,edge,actions,moves:ordered,next:0});return;
     }
   }
@@ -239,7 +537,13 @@ export function evaluateCandidate(engine,root,opts={}){
     enter(applySequence(engine,f.state,steps(m)),[...steps(m)],[m]);
   }
   const certificate=win===null?null:makeCertificate(engine,root,win,opts);
-  return {...metrics,status:certificate?'proven-solvable':'inconclusive',reason,elapsedMs:clock()-start,wallMs:now()-wallStart,
+  if(certificate){
+    certificate.openingProgress=measureOpeningProgress(engine,certificate);
+    certificate.strategyTrace=traceIdeas(engine,root,winningActions);
+    certificate.searchProfile=profile;
+  }
+  return {...metrics,finishSuit:ctx?{probes:ctx.probes,positions:ctx.inner,found:ctx.finished,
+    used:winningActions?.filter(x=>x.kind==='finish-suit').length??0}:null,openingProgress:certificate?.openingProgress??null,strategyTrace:certificate?.strategyTrace??null,status:certificate?'proven-solvable':'inconclusive',reason,elapsedMs:clock()-start,wallMs:now()-wallStart,
     winningActions,winningPath:certificate?.moves??null,solutionLength:certificate?.moves.length??null,certificate};
 }
 // Replay on a fresh copy, never on the player's current state. Suitable for a

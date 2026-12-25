@@ -6,8 +6,10 @@
        zoomable document content - without this, a stray pinch gesture zooms the whole page,
        and un-zooming only works by double-tapping some patch of plain background, since
        #board/#stockRow's own touch-action:none (see styles.css) suppresses Safari's native
-       double-tap-to-reset-zoom specifically over the cards. -->
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+       double-tap-to-reset-zoom specifically over the cards. viewport-fit=cover is what makes
+       the safe-area-inset-* env() variables (see styles.css) resolve to real values on a
+       notched/rounded-corner phone instead of always reading as 0. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Family Spider Solitaire</title>
   <link rel="stylesheet" href="ui/styles.css">
 
@@ -26,27 +28,26 @@
 <body>
   <div id="topBar">
     <div class="topBarGroup topBarLeft">
-      <button id="newGameButton">New Game</button>
-      <button id="restartButton">Restart</button>
+      <button id="newGameButton" aria-haspopup="dialog">New Game</button>
       <button id="settingsButton" aria-haspopup="true" aria-expanded="false">Settings</button>
       <span id="timerText" class="timerText" hidden>0:00</span>
     </div>
     <div class="topBarGroup topBarCenter">
-      <div id="stockRow">
-        <div id="stock" aria-label="Stock"></div>
+      <button type="button" id="stockRow" aria-label="Deal from stock">
+        <span id="stock" aria-hidden="true"></span>
         <span id="dealLabel">Deal</span>
-      </div>
+      </button>
     </div>
     <div class="topBarGroup topBarRight">
       <div id="completedRow" aria-label="Completed runs"></div>
     </div>
   </div>
-  <div id="status" class="status"></div>
-  <div id="board"></div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+  <div id="board" aria-label="Tableau"></div>
 
-  <!-- A drawn icon rather than a Unicode arrow glyph (e.g. &#8630;), which falls back to
-       wildly different system symbol fonts across platforms (notably iOS), rendering far
-       larger and lighter-weight than everywhere else - this renders identically everywhere.
+  <!-- A drawn icon rather than the Unicode arrow (&#8630;) this used to be - that glyph falls
+       back to wildly different system symbol fonts across platforms (notably iOS), rendering
+       far larger and lighter-weight than everywhere else. This renders identically everywhere.
        viewBox is cropped close to the path's own bounding box (x:2-22.47, y:7-16) rather than
        the usual 0 0 24 24 - the glyph only fills part of a full 24x24 grid, which otherwise
        renders small with a lot of dead air around it once scaled into this icon's square box.
@@ -63,7 +64,7 @@
        Play has none of its own (same text Next already shows), and Back doesn't get one
        either: Back doesn't DO its target group's strategy, it just moves you to before it
        happened, so labeling it there overclaimed what pressing Back accomplishes. -->
-  <div id="solutionTransport" class="solutionTransport" hidden>
+  <div id="solutionTransport" class="solutionTransport" hidden role="group" aria-label="Solution replay">
     <button id="solutionBackButton" class="solutionStepButton" title="Previous section">
       <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polygon points="17,3 7,12 17,21" fill="currentColor"/></svg></span>
       <span class="label">Back</span>
@@ -76,7 +77,7 @@
       <span class="label">Play</span>
     </button>
     <button id="solutionForwardButton" class="solutionStepButton" title="Next section">
-      <div id="solutionForwardHint" class="solutionSectionHint" hidden></div>
+      <span id="solutionForwardHint" class="solutionSectionHint" hidden></span>
       <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polygon points="7,3 17,12 7,21" fill="currentColor"/></svg></span>
       <span class="label">Next</span>
     </button>
@@ -147,6 +148,13 @@
         <label class="settingsRow">Card back
           <select id="backSelect"></select>
         </label>
+        <!-- Only meaningful with all four suits in play - clubs/diamonds don't appear at
+             1 or 2 suits, so the option is hidden rather than shown as a no-op (see main.js's
+             updateFourColorVisibility, driven off #suitCountSelect). -->
+        <label class="checkboxRow" id="fourColorRow" hidden>
+          <input type="checkbox" id="fourColorCheckbox" class="bigCheckbox">
+          Four colors
+        </label>
       </section>
 
       <section>
@@ -178,6 +186,7 @@
 
       <section class="checkboxSection">
         <h3>Display</h3>
+        <p class="hint">Hold a covered face-up card to peek. Drag to move, or tap to choose a destination automatically.</p>
         <div class="settingsRow portraitLayoutRow">
           <span id="portraitLayoutLabel">Portrait layout</span>
           <label class="checkboxRow portraitFallback">
@@ -202,6 +211,10 @@
         <label class="checkboxRow">
           <input type="checkbox" id="reducedMotionCheckbox" class="bigCheckbox">
           Reduce motion
+        </label>
+        <label class="checkboxRow">
+          <input type="checkbox" id="dimInvalidCardsCheckbox" class="bigCheckbox">
+          Dim cards that can't be moved
         </label>
       </section>
 
@@ -230,8 +243,8 @@
   </div>
   <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>
 
-  <div id="installInfoDialog" class="settingsPanel confirmDialog installInfoDialog" hidden role="dialog" aria-modal="true">
-    <h2>Install Family Spider Solitaire</h2>
+  <div id="installInfoDialog" class="settingsPanel confirmDialog installInfoDialog" hidden aria-labelledby="installTitle" role="dialog" aria-modal="true">
+    <h2 id="installTitle">Install Family Spider Solitaire</h2>
     <div id="installInfoBody" class="installInfoBody">
       <section>
         <h3>Android (Chrome)</h3>
@@ -245,7 +258,7 @@
         <h3>Windows / Desktop (Chrome or Edge)</h3>
         <p>Click the install icon in the address bar, or open the <strong>⋮</strong> menu and choose <strong>Install Family Spider Solitaire</strong>.</p>
       </section>
-      <p class="hint">Once installed, it opens in its own window and keeps working without an internet connection.</p>
+      <p class="hint">Wait for offline setup to finish before disconnecting. The first visit needs internet access.</p>
     </div>
     <div class="confirmActions">
       <button id="installInfoCloseButton" class="confirmOk">Got it</button>
@@ -253,12 +266,13 @@
   </div>
   <div id="installInfoBackdrop" class="settingsBackdrop" hidden></div>
 
-  <div id="confirmDialog" class="settingsPanel confirmDialog" hidden role="alertdialog" aria-modal="true">
-    <p id="confirmMessage"></p>
+  <div id="confirmDialog" class="settingsPanel confirmDialog" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirmMessage">
+    <p id="confirmMessage" role="status"></p>
     <div class="confirmActions">
-      <button id="confirmCancelButton">Cancel</button>
+      <button id="restartButton" hidden>Restart</button>
       <button id="confirmThirdButton" class="confirmThird" hidden>Show Solution</button>
       <button id="confirmOkButton" class="confirmOk">OK</button>
+      <button id="confirmCancelButton">Cancel</button>
     </div>
   </div>
   <div id="confirmBackdrop" class="settingsBackdrop" hidden></div>

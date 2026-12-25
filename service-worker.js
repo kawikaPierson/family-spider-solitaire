@@ -6,25 +6,31 @@
 // otherwise unused - its only job is making this file's own bytes change whenever precached
 // content changes, since the browser's update check only ever byte-compares THIS file,
 // never anything pulled in via importScripts() (like sw-precache-manifest.js).
-const BUILD_ID = '94eb154a7cd7c7fe';
+const BUILD_ID = 'afc779a449878024';
 importScripts('./sw-precache-manifest.js');
 
 const CACHE_NAME = `spider-precache-${self.PRECACHE_VERSION}`;
-const RUNTIME_CACHE_NAME = `spider-runtime-${self.PRECACHE_VERSION}`;
+const scope = self.registration.scope;
+const assetUrls = new Set(self.PRECACHE_URLS.map(url => new URL(url, scope).href));
 
 // Everything here lives in Cache Storage, entirely separate from localStorage/IndexedDB -
 // player settings and saved games are untouched by anything below.
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      // cache: 'reload' bypasses the browser's HTTP cache per request, so the precache is
-      // always built from genuinely fresh bytes rather than whatever was already cached
-      // from an earlier visit.
-      cache.addAll(self.PRECACHE_URLS.map((url) => new Request(url, { cache: 'reload' })))
-    )
-  );
-  // Deliberately NOT calling skipWaiting() - an already-open tab keeps its current version
-  // until the player chooses to update (see main.js), not interrupted mid-session.
+// Fetch in small batches so a low-memory device doesn't decode or buffer
+// hundreds of card files at once. Keep the old worker on any failed install.
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    if (self.PRECACHE_VERSION !== BUILD_ID) throw Error('Update in progress: mismatched manifest');
+    const cache = await caches.open(CACHE_NAME);
+    const urls = [...assetUrls];
+    try {
+      for (let i = 0; i < urls.length; i += 8) {
+        await cache.addAll(urls.slice(i,i+8).map(url => new Request(url, { cache:'reload' })));
+      }
+    } catch (error) {
+      await caches.delete(CACHE_NAME);
+      throw error;
+    }
+  })());
 });
 
 self.addEventListener('activate', (event) => {
@@ -33,7 +39,7 @@ self.addEventListener('activate', (event) => {
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter((name) => name.startsWith('spider-') && name !== CACHE_NAME && name !== RUNTIME_CACHE_NAME)
+          .filter((name) => /^spider-(precache|runtime)-[a-f0-9]{16}$/.test(name) && name !== CACHE_NAME)
           .map((name) => caches.delete(name))
       );
       await self.clients.claim();
@@ -53,36 +59,18 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// Cache-first, then network (caching what it fetches for next time), then - for a
-// navigation that can't reach the network at all - the precached app shell itself, so the
-// game always has somewhere to land instead of the browser's own offline error page.
-self.addEventListener('fetch', (event) => {
+// Only serve application assets. Don't cache arbitrary queries, unrelated
+// pages on the same host, or incomplete network responses.
+self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || !request.url.startsWith(scope)) return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  event.respondWith(
-    (async () => {
-      // Scoped to this version's own caches - caches.match(request) would also match a
-      // prior version's entries before activate's cleanup finishes, serving stale content.
-      const precache = await caches.open(CACHE_NAME);
-      const runtimeCache = await caches.open(RUNTIME_CACHE_NAME);
-      const cached = (await precache.match(request)) || (await runtimeCache.match(request));
-      if (cached) return cached;
-      try {
-        const response = await fetch(request);
-        if (response.ok) {
-          runtimeCache.put(request, response.clone());
-        }
-        return response;
-      } catch (err) {
-        if (request.mode === 'navigate') {
-          const shell = await precache.match('./');
-          if (shell) return shell;
-        }
-        throw err;
-      }
-    })()
-  );
+  const navigation = request.mode === 'navigate' &&
+    (url.pathname === new URL(scope).pathname || url.pathname === new URL('index.html',scope).pathname);
+  if (!navigation && !assetUrls.has(request.url)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(navigation ? scope : request);
+    return cached || fetch(request);
+  })());
 });

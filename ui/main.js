@@ -2,14 +2,15 @@
 // or a touch/click tap - both funnel through the same Pointer Events path) into engine
 // moves. All game-session bookkeeping that ISN'T part of the rules themselves - undo
 // history, drag state, hotkeys - lives here, not in the engine.
-import { createGame, legalMoves, applyMove, dealStock, isWon, isPickupStart, GAME_STATE_VERSION, CARDS_PER_SUIT } from '../engine/spiderEngine.js';
+import { createGame, canDeal, legalMoves, applyMove, dealStock, isWon, isPickupStart, CARDS_PER_SUIT } from '../engine/spiderEngine.js';
 import { FACE_DECKS, cardArtPath, faceDeckArtWidthPercent } from '../assets/cardArt/faceDeckRegistry.js';
 import { CARD_BACKS, backArtPath, randomizableBacks } from '../assets/cardArt/backRegistry.js';
-import { buildCardBackSvg } from '../assets/cardArt/cardBack.js';
-import { playSound, playRandomSound } from './sound.js';
+import { selectPalette, applySuitInk } from './suitPalette.js';
+import { encodeSession, decodeSession, solutionFor } from '../engine/session.js';
+import { playSound, playRandomSound } from './audioAdapter.js';
 import {
   pickDealForDifficulty,
-  setDifficultyMode,
+  setDifficultyMode, suspendReplenishment,
   initializeDifficultyPools,
   recordDifficultyOutcome,
   adjustedSliderValue,
@@ -17,14 +18,9 @@ import {
 import { hasProductiveMoveAvailable } from '../engine/progressCheck.js';
 import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js';
 
-// Was 6px - too easy for incidental finger/mouse wobble during an intended tap to get
-// misclassified as a drag, which then resolves its destination purely by screen geometry
-// (resolveDropColumn) rather than the suit-aware scoring a tap-commit uses (pickBestMove) -
-// reported as a 10 landing in a nearby empty "gap" column instead of a valid off-suit spot
-// elsewhere on the board. 15px is closer to common touch-slop conventions.
-const DRAG_THRESHOLD_PX = 15;
+import { PEEK_HOLD_MS, gestureIntent, dragSlop, dropTarget } from './gesture.js';
+import { runStart } from '../engine/strategySearch.js';
 
-// ---- Game session state. The engine itself is stateless; everything here is UI-session bookkeeping. ----
 let gameState = null;
 let history = [];
 let pendingPointer = null; // tracks one pointerdown-to-pointerup gesture, tap or drag
@@ -43,14 +39,13 @@ let hotkeys = { undo: 'u', hint: 'h' };
 // solvableDealManager.js.
 let difficultyEnabled = false;
 let difficultySliderValue = 50;
-// A real winning path for the CURRENT deal, when it's known - only ever set when the deal
-// came from the difficulty pools' VERIFIED side (see startNewGame); a deal drawn from the
-// unverified side (the hardest end of the slider - see solvableDealManager.js) has no
-// certificate and so no solution to show. { winningPath } or null. Cleared on a New Game to
-// a different deal; preserved across Restart (same seed) and a page reload (see
-// persistGameSession/loadSavedGameSession) - the path stays valid for as long as the deal
-// itself (seed + rules) does. See maybeOfferNewDeal/playKnownSolution.
+// Only verified solutions are replayable. They come from the catalog or an
+// explicit search, and survive a restart or reload of the same deal.
 let knownSolution = null;
+let difficultyGame = false;
+let startingGame = false;
+let solving = false;
+let solutionJob = null;
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
 // current game immediately rather than waiting for the next new game.
 let appearance = {
@@ -61,11 +56,13 @@ let appearance = {
   // than what a mouse-driven desktop gets. isCoarsePointerDevice is declared below as a
   // function declaration, so it's hoisted and already callable here.
   faceDeck: isCoarsePointerDevice() ? 'aiSimplifiedLarge' : 'aiSimplified',
+  fourColor: false,
   back: 'spider-silk',
   handedness: 'right',
   portraitSingleRow: false, // default: split the portrait tableau into two rows of five
   reducedMotion: false,
   showTimer: false,
+  dimInvalidCards: true, // default: dim/desaturate a face-up card that isn't currently movable
 };
 
 // True if EITHER the OS-level prefers-reduced-motion is set, OR the player has explicitly
@@ -84,9 +81,17 @@ function isCoarsePointerDevice() {
 }
 let columnLayoutMetrics = []; // per-column faceUpTopStep, refreshed each render; hints reuse it to land precisely
 let hintAnimating = false; // true while a Hint sequence is playing through its moves
+let hintVersion = 0;
 let hintCancelled = false; // set by cancelHintSequence; in-flight timers check this before continuing to the next move
+// Successive Hint presses cycle through the rest of the current qualifying move list
+// instead of re-showing the same first three every time - reset the moment the board
+// actually changes (a new gameState object), since the old list no longer applies.
+let hintCycleState = null;
+let hintCycleOffset = 0;
 let hintCleanupCurrent = null; // restores whatever the in-flight demo currently has mid-flight (ghost/hidden cards/flash classes)
 
+const restartButton = document.getElementById('restartButton');
+const newGameButton = document.getElementById('newGameButton');
 const boardEl = document.getElementById('board');
 const stockEl = document.getElementById('stock');
 const stockRowEl = document.getElementById('stockRow');
@@ -110,6 +115,8 @@ const hintHotkeyButton = document.getElementById('hintHotkeyButton');
 const hotkeysSection = document.getElementById('hotkeysSection');
 const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
+const fourColorCheckbox = document.getElementById('fourColorCheckbox');
+const fourColorRow = document.getElementById('fourColorRow');
 const backSelect = document.getElementById('backSelect');
 const handednessSelect = document.getElementById('handednessSelect');
 const suitCountSelect = document.getElementById('suitCountSelect');
@@ -121,6 +128,7 @@ const difficultyDecreaseButton = document.getElementById('difficultyDecreaseButt
 const difficultyIncreaseButton = document.getElementById('difficultyIncreaseButton');
 const portraitSingleRowCheckbox = document.getElementById('portraitSingleRowCheckbox');
 const reducedMotionCheckbox = document.getElementById('reducedMotionCheckbox');
+const dimInvalidCardsCheckbox = document.getElementById('dimInvalidCardsCheckbox');
 const showTimerCheckbox = document.getElementById('showTimerCheckbox');
 const timerTextEl = document.getElementById('timerText');
 const confirmDialogEl = document.getElementById('confirmDialog');
@@ -140,42 +148,43 @@ const installInfoDialogEl = document.getElementById('installInfoDialog');
 const installInfoBackdropEl = document.getElementById('installInfoBackdrop');
 const installInfoCloseButton = document.getElementById('installInfoCloseButton');
 
-// ---- A centered, in-page confirm dialog standing in for window.confirm(), which shows as
-// a separate browser-chrome popup rather than anything styled like the rest of the app. ----
-
-// Resolves to 'confirm' (OK), 'cancel' (the Cancel button - an explicit "no"), 'third' (the
-// optional extra button - see showThirdButton), or 'dismiss' (the backdrop - the user just
-// tapped away rather than actually answering). Most callers only care about confirm-vs-not
-// and can treat cancel/dismiss the same; maybeOfferNewDeal is the one place the distinction
-// matters, since only an explicit "no" should stop it from asking again later.
-// The backdrop dismiss is guarded by createArmedAction (see flashNoMove's neighborhood below)
-// rather than firing on the very first click - a hurried tap near the dialog's edge is easy
-// to land there by accident, and losing in-progress state to that is worse than a tap doing
-// nothing the first time.
-function showConfirm(message, { showThirdButton = false } = {}) {
-  return new Promise((resolve) => {
+// All choices are explicit. Opening this dialog never gives up a deal.
+// The same dialog hosts the cancellable search, with only Cancel available.
+function showConfirm(message, { gameChoices = false, searching = false } = {}) {
+  return new Promise(resolve => {
+    const previousFocus = document.activeElement;
     confirmMessageEl.textContent = message;
     confirmDialogEl.hidden = false;
     confirmBackdropEl.hidden = false;
-    confirmThirdButton.hidden = !showThirdButton;
+    confirmOkButton.hidden = searching;
+    confirmOkButton.textContent = gameChoices ? 'New Game' : 'OK';
+    confirmCancelButton.textContent = searching ? 'Cancel search' : 'Cancel';
+    restartButton.hidden = !gameChoices || (solutionReplayState === 'idle' && !history.length && !isWon(gameState));
+    confirmThirdButton.hidden = !gameChoices || solutionReplayState !== 'idle';
+    confirmThirdButton.textContent = isWon(gameState) ? 'Suggested Solution' : 'Show Solution';
+    confirmDialogEl.classList.toggle('gameChoices', gameChoices);
+    confirmCancelButton.focus({preventScroll:true});
 
+    const choices = [
+      [confirmOkButton,'confirm'], [restartButton,'restart'],
+      [confirmThirdButton,'third'], [confirmCancelButton,'cancel']
+    ];
+    const listeners = [];
     function settle(result) {
       confirmDialogEl.hidden = true;
       confirmBackdropEl.hidden = true;
-      confirmOkButton.removeEventListener('click', onOk);
-      confirmCancelButton.removeEventListener('click', onCancel);
-      confirmThirdButton.removeEventListener('click', onThird);
+      for (const [el, handler] of listeners) el.removeEventListener('click', handler);
       confirmBackdropEl.removeEventListener('click', onBackdropClick);
+      previousFocus?.focus?.({preventScroll:true});
       resolve(result);
     }
-    function onOk() { settle('confirm'); }
-    function onCancel() { settle('cancel'); }
-    function onThird() { settle('third'); }
     const onBackdropClick = createArmedAction(() => flashArmPulse(confirmDialogEl), () => settle('dismiss'));
-
-    confirmOkButton.addEventListener('click', onOk);
-    confirmCancelButton.addEventListener('click', onCancel);
-    if (showThirdButton) confirmThirdButton.addEventListener('click', onThird);
+    for (const [el, result] of choices) {
+      if (el.hidden) continue;
+      const handler = () => settle(result);
+      listeners.push([el, handler]);
+      el.addEventListener('click', handler);
+    }
     confirmBackdropEl.addEventListener('click', onBackdropClick);
   });
 }
@@ -199,15 +208,21 @@ function loadSavedDefaults() {
 // Applies a previously-saved settings object to the live UI state, before the first render.
 function applySavedDefaults(saved) {
   if (saved.appearance) appearance = { ...appearance, ...saved.appearance };
-  if (saved.hotkeys) hotkeys = { ...hotkeys, ...saved.hotkeys };
-  if (saved.rules) {
+  if (['fourColor','fourColorDark'].includes(appearance.faceDeck)) {
+    appearance.fourColor = true;
+    appearance.faceDeck = appearance.faceDeck === 'fourColorDark' ? 'aiSimplifiedLargeDark' : 'aiSimplifiedLarge';
+  }
+  if (!FACE_DECKS.some(d => d.id === appearance.faceDeck)) appearance.faceDeck = 'aiSimplified';
+  if (appearance.back !== 'random' && !CARD_BACKS.some(d => d.id === appearance.back)) appearance.back = 'spider-silk';
+  for (const action of ['hint', 'undo']) if (typeof saved.hotkeys?.[action] === 'string') hotkeys[action] = saved.hotkeys[action];
+  if ([1,2,4].includes(saved.rules?.suitCount)) {
     suitCountSelect.value = String(saved.rules.suitCount);
     allowEmptyDealCheckbox.checked = Boolean(saved.rules.allowDealOnEmptyColumn);
   }
   difficultyEnabled = Boolean(saved.difficultyEnabled);
   difficultyEnabledCheckbox.checked = difficultyEnabled;
   difficultySliderRow.hidden = !difficultyEnabled;
-  if (Number.isFinite(saved.difficultySliderValue)) difficultySliderValue = saved.difficultySliderValue;
+  if (Number.isFinite(saved.difficultySliderValue)) difficultySliderValue = Math.max(0, Math.min(100, saved.difficultySliderValue));
   difficultySlider.value = String(difficultySliderValue);
   updateDifficultySliderFill();
   undoHotkeyButton.textContent = hotkeys.undo.toUpperCase();
@@ -233,33 +248,29 @@ function saveCurrentAsDefault() {
 const GAME_SESSION_STORAGE_KEY = 'spiderSolitaire.gameSession.v1';
 // The clock lives under its own key, deliberately NOT inside the blob above - that blob
 // carries the full undo history, so rewriting it on every tick would mean re-serializing
-// every past board in the game just to record one more second. See persistElapsedSeconds/
-// maybeStartTimerTick for how often this actually gets written, and loadSavedGameSession for
-// how a mismatched seed (an old game's clock next to a newer game's position) gets ignored
-// instead of carried over.
+// every past move in the game just to record one more second (measured on a 178-move
+// four-suit win: ~72KB per tick instead of 43 bytes). See persistElapsedSeconds/
+// maybeStartTimerTick for how often this actually gets written, and loadSavedGameSession
+// for how a mismatched seed (an old game's clock next to a newer game's position) gets
+// ignored instead of carried over.
 const ELAPSED_STORAGE_KEY = 'spiderSolitaire.elapsedSeconds.v1';
 
-// How many moves back Undo can still reach after a reload. The in-memory `history` itself
-// stays unbounded for as long as the tab stays open (full undo all session); this only caps
-// what gets WRITTEN to disk on every move, since without a cap that write grows with the
-// whole game's move count and re-serializing it on every single move turns a long game
-// quadratic. A deep multi-hundred-move undo surviving an actual tab close/reload is rare
-// enough to trade away for that.
-const PERSISTED_HISTORY_LIMIT = 10;
-
-// Full save: current position, a bounded tail of the undo stack, and the known solution (if
-// any) - called after every committed move, deal, undo, restart, new game, and rule change
-// (anywhere render() already runs). Deliberately excludes elapsedSeconds; see
-// ELAPSED_STORAGE_KEY above.
+// Full save: current position, undo history, and the known solution (if any) - called
+// after every committed move, deal, undo, restart, new game, and rule change (anywhere
+// render() already runs). Deliberately excludes elapsedSeconds; see ELAPSED_STORAGE_KEY.
 function persistGameSession() {
+  if (!gameState || runCompletionAnimating) return;
+  const replayIndex = solutionReplayState === 'idle' ? undefined : solutionMoveIndex;
+  const session = { gameState, history, knownSolution, replayIndex, difficultyGame };
   try {
-    const persistedHistory = history.length > PERSISTED_HISTORY_LIMIT
-      ? history.slice(-PERSISTED_HISTORY_LIMIT)
-      : history;
-    localStorage.setItem(GAME_SESSION_STORAGE_KEY, JSON.stringify({ gameState, history: persistedHistory, knownSolution }));
+    localStorage.setItem(GAME_SESSION_STORAGE_KEY, encodeSession(session));
   } catch {
-    // Same silent-fail reasoning as loadSavedDefaults above - resuming next time just won't
-    // be possible.
+    // Don't allow an older, abandoned attempt to reappear after a replay.
+    try {
+      localStorage.setItem(GAME_SESSION_STORAGE_KEY, encodeSession({ ...session, history: [] }));
+    } catch {
+      try { localStorage.removeItem(GAME_SESSION_STORAGE_KEY); } catch {}
+    }
   }
 }
 
@@ -275,19 +286,8 @@ function persistElapsedSeconds() {
 
 function loadSavedGameSession() {
   try {
-    const raw = localStorage.getItem(GAME_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const saved = JSON.parse(raw);
-    // Minimal shape + version check - a corrupt, outdated-format, or pre-version entry is
-    // treated as "nothing to resume" rather than risking handing a malformed or
-    // differently-shaped state to the engine.
-    if (!saved || !Array.isArray(saved.gameState?.columns) || !Array.isArray(saved.gameState?.stock)) return null;
-    if (saved.gameState.version !== GAME_STATE_VERSION) return null;
-    if (!Array.isArray(saved.history)) return null;
-    // Lenient, unlike the checks above - a malformed/missing knownSolution just means no
-    // solution to show if the player gets stuck, not a reason to discard the whole session.
-    if (!Array.isArray(saved.knownSolution?.winningPath)) saved.knownSolution = null;
-    saved.elapsedSeconds = 0;
+    const saved = decodeSession(localStorage.getItem(GAME_SESSION_STORAGE_KEY));
+    if (!saved) return null;
     try {
       const rawElapsed = localStorage.getItem(ELAPSED_STORAGE_KEY);
       const elapsed = rawElapsed ? JSON.parse(rawElapsed) : null;
@@ -300,9 +300,7 @@ function loadSavedGameSession() {
       // Corrupt elapsed-time entry - the position itself still resumes fine, just at 0:00.
     }
     return saved;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 // ---- Starting, restarting, and undoing games ----
@@ -325,15 +323,16 @@ function currentRuleSelections() {
 // only), this rule is just a permission check - safe to apply to the game already in
 // progress immediately, the same way appearance settings do.
 function onAllowEmptyDealChange() {
-  if (!gameState) return;
+  if (!gameState || solutionReplayState !== 'idle' || solving) return;
+  flushPendingRunCompletion();
+  history = history.map(state => ({ ...state, rules: { ...state.rules, allowDealOnEmptyColumn: allowEmptyDealCheckbox.checked } }));
   gameState = { ...gameState, rules: { ...gameState.rules, allowDealOnEmptyColumn: allowEmptyDealCheckbox.checked } };
+  knownSolution = solutionFor(createGame(gameState.seed,gameState.rules), knownSolution);
   render();
 }
 
-// Only affects which deal New Game picks next, not the game already in progress. Turning it
-// off stops the background worker outright (see setDifficultyMode); turning it on doesn't
-// eagerly search anything itself - the next New Game's pickDealForDifficulty call is what
-// actually discovers whether anything needs replacing.
+// Only affects which deal New Game picks next, not the game already in progress - turning
+// it on immediately kicks off background filling instead of waiting for the next New Game.
 function onDifficultyEnabledChange() {
   difficultyEnabled = difficultyEnabledCheckbox.checked;
   difficultySliderRow.hidden = !difficultyEnabled;
@@ -384,90 +383,137 @@ function nudgeDifficultySlider(direction) {
   updateDifficultySliderFill();
 }
 
-// `skipConfirm` lets maybeOfferNewDeal start a fresh deal without asking "are you sure" twice -
-// it's already the answer to a more specific question ("new deal, since you're stuck?").
-async function startNewGame({ skipConfirm = false } = {}) {
-  cancelSolutionReplay();
-  flushPendingRunCompletion();
-  const hasUnfinishedProgress = gameState && !isWon(gameState) && history.length > 0;
-  if (hasUnfinishedProgress && !skipConfirm) {
-    const answer = await showConfirm('Start a new game?\nThe current one will be closed.');
-    if (answer !== 'confirm') return;
+function hasActiveAttempt() {
+  return solutionReplayState === 'idle' && history.length > 0 && !isWon(gameState);
+}
+
+async function openGameChoices(stuck = false) {
+  if (!gameState || startingGame || solving || !confirmDialogEl.hidden || !settingsPanelEl.hidden) return;
+  // Nothing to confirm away from yet - no moves, not won, not mid-replay - so New Game
+  // just deals, the same as it would after confirming "yes" on an untouched deal anyway.
+  if (!stuck && solutionReplayState === 'idle' && !history.length && !isWon(gameState)) {
+    return startNewGame();
   }
-  // The game being left just now is the one whose outcome calibrates the NEXT difficulty-mode
-  // pick - record it before asking for that pick. Only when it was itself dealt under
-  // difficulty mode; a plain random deal's outcome isn't a difficulty signal.
-  if (difficultyEnabled && gameState) recordDifficultyOutcome(isWon(gameState));
-  const rules = currentRuleSelections();
-  // When on, try the difficulty pools first - a miss (nothing ready yet at this slider
-  // position for this suit count) falls back to an ordinary random deal silently, same as if
-  // the option were off; see solvableDealManager.js for how the pools get refilled in the
-  // background, how the slider maps to a verified vs. unverified pick, and how
-  // adjustedSliderValue quietly nudges the target by the player's recent win/loss streak
-  // without ever changing the slider's own displayed value.
-  const picked = difficultyEnabled ? pickDealForDifficulty(rules.suitCount, adjustedSliderValue(difficultySliderValue)) : null;
-  // Unverified entries carry the real deck-shuffle seed as `seed` (see solvabilityWorker.js).
-  // Verified entries don't - their own `dealSeed` is an unrelated integer (the search's own
-  // branch-order RNG seed, not spiderEngine's shuffle seed); the real shuffle seed for those
-  // only survives inside the certificate itself. Using the wrong one here deals a board that
-  // doesn't match the certificate at all, breaking Show Solution for every verified pick.
-  const pickedSeed = picked?.certificate ? picked.certificate.initialState.seed : picked?.seed;
-  gameState = picked ? createGame(pickedSeed, rules) : createGame(randomSeed(), rules);
-  // Only a VERIFIED pick carries a certificate - an unverified one (the hardest end of the
-  // slider) was never actually solved, so there's genuinely no known solution to offer for it.
-  knownSolution = picked?.certificate ? { winningPath: picked.certificate.moves } : null;
+  pauseSolutionReplay();
+  flushPendingRunCompletion();
+  cancelHintSequence();
+  onBoardPointerCancel();
+  const message = stuck ? 'No productive moves or deals remain. Choose what to do next.' :
+    solutionReplayState !== 'idle' ? 'Leave the solution replay?' :
+    isWon(gameState) ? 'You won! Play again or see how the solver won this deal.' :
+    hasActiveAttempt() ? 'Choosing an action ends this attempt and clears Undo.' :
+    'Start a different deal or watch the solution for this one.';
+  const answer = await showConfirm(message, { gameChoices:true });
+  if (answer === 'confirm') return startNewGame();
+  if (answer === 'restart') return restartGame();
+  if (answer === 'third') return requestSolution();
+  if (stuck && answer === 'cancel') suppressStuckPrompt = true;
+}
+
+async function startNewGame() {
+  if (startingGame || solving || !confirmDialogEl.hidden) return;
+  onBoardPointerCancel();
+  cancelHintSequence();
+  startingGame = true;
+  try {
+    pauseSolutionReplay();
+    flushPendingRunCompletion();
+    const playing = solutionReplayState === 'idle';
+    const rules = currentRuleSelections();
+    if (difficultyEnabled) await initializeDifficultyPools();
+    if (playing && difficultyGame && gameState && (history.length || isWon(gameState))) {
+      recordDifficultyOutcome(isWon(gameState));
+    }
+    cancelSolutionReplay();
+    const picked = difficultyEnabled ? pickDealForDifficulty(rules.suitCount, adjustedSliderValue(difficultySliderValue)) : null;
+    const seed = picked?.certificate?.initialState.seed ?? picked?.seed ?? randomSeed();
+    gameState = createGame(seed, rules);
+    knownSolution = solutionFor(gameState, picked?.certificate);
+    difficultyGame = Boolean(picked);
+    resetAttempt();
+  } finally { startingGame = false; }
+}
+
+function resetAttempt() {
   history = [];
+  lastAutoMove = null;
   suppressStuckPrompt = false;
   stopTimerTick();
   elapsedSeconds = 0;
   animateInitialDeal();
 }
 
-async function restartGame() {
-  if (!gameState) return;
+function restartGame() {
+  if (!gameState || solving || startingGame || !confirmDialogEl.hidden) return;
   cancelSolutionReplay();
-  flushPendingRunCompletion();
-  const answer = await showConfirm('Restart this deal from the very beginning?');
-  if (answer !== 'confirm') return;
   gameState = createGame(gameState.seed, gameState.rules);
-  // knownSolution deliberately untouched - same seed/rules, so any path already found for
-  // this deal is still exactly as valid as it was before the restart.
-  history = [];
-  suppressStuckPrompt = false;
-  stopTimerTick();
-  elapsedSeconds = 0;
-  animateInitialDeal();
+  resetAttempt();
 }
 
-// Surfaces the stuck state as an actual question rather than leaving it to the easy-to-miss
-// status-bar text alone. Offers a fresh (differently-shuffled) deal rather than a replay of
-// this exact one - Restart is still there in the toolbar for anyone who'd rather retry this
-// same deal. Only ever asks once per game - an explicit "keep playing" (the Cancel button)
-// holds until the next new game or restart (see suppressStuckPrompt). Just tapping away from
-// the dialog (the backdrop) isn't that same explicit answer, though - it doesn't suppress
-// anything, so the prompt comes back the next time something changes.
 async function maybeOfferNewDeal() {
-  if (suppressStuckPrompt || stuckPromptOpen) return;
+  if (suppressStuckPrompt || stuckPromptOpen || solving || startingGame || !settingsPanelEl.hidden || !confirmDialogEl.hidden) return;
   stuckPromptOpen = true;
-  const answer = await showConfirm('No more productive moves or deals available.\nStart a new deal?', {
-    showThirdButton: Boolean(knownSolution),
-  });
-  stuckPromptOpen = false;
-  if (answer === 'confirm') {
-    startNewGame({ skipConfirm: true });
-  } else if (answer === 'cancel') {
-    suppressStuckPrompt = true;
-  } else if (answer === 'third') {
-    playKnownSolution();
-  }
+  try { await openGameChoices(true); } finally { stuckPromptOpen = false; }
 }
 
-// ---- "Show Solution": restarts the stuck deal and lets the player step through the real
-// winning path the background solver already found for it (see
-// knownSolution/solvableDealManager.js) with a play/pause/back/forward transport, grouped
-// into human-sized, named strategic beats (engine/strategicGroups.js - "Build Runs",
-// "Untangle Suits", etc.) rather than either a static preview (like Hint) or one long
-// uncontrollable auto-play. ----
+// The replay is a separate, read-only walkthrough of the solver's path.
+// A missing proof starts a bounded, cancelable search from the original deal,
+// never from the player's potentially blocked position.
+function findSolutionForGame(root) {
+  suspendReplenishment(true);
+  solving = true;
+  const dialog = showConfirm('Looking for a solution from the opening deal…', { searching:true });
+  const workerUrl = new URL('./solvabilityWorker.js', import.meta.url);
+  return new Promise(resolve => {
+    let worker;
+    let timeout;
+    function finish(result) {
+      if (solutionJob !== cancel) return;
+      clearTimeout(timeout);
+      worker?.terminate();
+      solutionJob = null;
+      solving = false;
+      if (!confirmDialogEl.hidden) confirmCancelButton.click();
+      suspendReplenishment(false);
+      resolve(result);
+    }
+    const cancel = () => finish('cancelled');
+    solutionJob = cancel;
+    dialog.then(cancel);
+    try {
+      worker = new Worker(workerUrl, { type: 'module' });
+      worker.onmessage = ({ data }) => {
+        if (solutionJob !== cancel) return;
+        if (data.type === 'progress') confirmMessageEl.textContent = 'Looking for a solution… ' + data.count + ' of 9 searches checked.';
+        else if (data.type === 'solution') finish(solutionFor(root, data.certificate));
+        else finish('error');
+      };
+      worker.onerror = worker.onmessageerror = () => finish('error');
+      timeout = setTimeout(() => finish(null), 18000);
+      worker.postMessage({ type: 'solve', seed: root.seed, rules: root.rules });
+    } catch { finish('error'); }
+  });
+}
+
+async function requestSolution() {
+  if (!gameState || startingGame || !confirmDialogEl.hidden || solutionReplayState !== 'idle') return;
+  flushPendingRunCompletion();
+  cancelHintSequence();
+  const root = createGame(gameState.seed, gameState.rules);
+  if (!knownSolution) {
+    const result = await findSolutionForGame(root);
+    if (result === 'cancelled') return renderStatus();
+    if (result === 'error') return announce('The solver could not start. Your game is unchanged.');
+    if (!result) return announce('No solution found within the search limit. You can keep playing.');
+    knownSolution = result;
+  }
+  playKnownSolution();
+}
+
+function announce(text) {
+  statusEl.className = 'status notice';
+  statusEl.textContent = text;
+}
 
 // 'idle' (no replay active - the normal game, transport hidden), 'paused' (a replay is set
 // up and the board reflects solutionMoveIndex, but nothing is advancing), 'playing'
@@ -491,19 +537,25 @@ function isSolutionSectionStart(moveIndex) {
 
 // Restarts the deal and sets up the replay PAUSED, sitting at move 0 - the player presses
 // the transport's own Play button to actually start anything (see resumeSolutionReplay).
-function playKnownSolution() {
+function playKnownSolution(index = 0) {
   if (!knownSolution || solutionReplayState !== 'idle') return;
   flushPendingRunCompletion();
-  gameState = createGame(gameState.seed, gameState.rules); // the exact deal the path was verified against
+  const initialState = createGame(gameState.seed, gameState.rules);
+  knownSolutionSections = groupSolution(solutionSectionEngineAdapter, {
+    initialState, moves: knownSolution.winningPath, strategyTrace: knownSolution.strategyTrace
+  });
+  solutionMoveIndex = index;
+  solutionReplayState = 'paused';
+  lastColumns = [];
+  gameState = knownSolution.winningPath.slice(0,index).reduce(applyMove, initialState);
   history = [];
-  suppressStuckPrompt = false;
+  lastAutoMove = null;
+  difficultyGame = false;
   stopTimerTick();
   elapsedSeconds = 0;
-  animateInitialDeal();
-  knownSolutionSections = groupSolution(solutionSectionEngineAdapter, { initialState: gameState, moves: knownSolution.winningPath });
-  solutionMoveIndex = 0;
-  solutionReplayState = 'paused';
   showSolutionTransport();
+  render();
+  solutionForwardButton.focus({preventScroll:true});
 }
 
 // The one place a move actually gets committed during a replay - shared by ordinary
@@ -517,15 +569,22 @@ function advanceSolutionReplay(stopAtIndex) {
   if (solutionReplayState !== 'playing' && solutionReplayState !== 'stepping') return;
   const index = solutionMoveIndex;
   try {
-    commitMove(knownSolution.winningPath[index]);
+    const move = knownSolution.winningPath[index];
+    const previous = gameState;
+    gameState = applyMove(gameState, move);
+    solutionMoveIndex++;
+    const moving = move.type === 'move' ? previous.columns[move.from].slice(move.cardIndex).map(c=>c.id) : [];
+    animateCardTravel(moving, render);
   } catch {
     // Defensive only - e.g. the empty-column-deal rule getting flipped mid-replay (everything
     // stays clickable during playback by design - see onBoardPointerDown) could in theory
     // invalidate a later step. Stop cleanly rather than throw out of a timer callback.
-    finishSolutionReplay();
+    solutionReplayState = 'paused';
+    updateSolutionTransportUI();
+    announce('Replay stopped. Restart or start a new game.');
     return;
   }
-  solutionMoveIndex = index + 1;
+
   if (solutionMoveIndex >= knownSolution.winningPath.length) {
     finishSolutionReplay();
     return;
@@ -543,7 +602,7 @@ function advanceSolutionReplay(stopAtIndex) {
 
 // The transport's center button, when currently showing "play."
 function resumeSolutionReplay() {
-  if (solutionReplayState !== 'paused') return;
+  if (solutionReplayState !== 'paused' || solutionMoveIndex >= knownSolution.winningPath.length) return;
   solutionReplayState = 'playing';
   updateSolutionTransportUI();
   const delay = isSolutionSectionStart(solutionMoveIndex) ? SOLUTION_SECTION_PAUSE_MS : SOLUTION_REPLAY_STEP_MS;
@@ -553,7 +612,7 @@ function resumeSolutionReplay() {
 // The transport's center button, when currently showing "pause" - stops wherever playback
 // currently is, same as any ordinary pause.
 function pauseSolutionReplay() {
-  if (solutionReplayState !== 'playing') return;
+  if (solutionReplayState !== 'playing' && solutionReplayState !== 'stepping') return;
   solutionReplayState = 'paused';
   if (solutionReplayTimeoutHandle !== null) {
     clearTimeout(solutionReplayTimeoutHandle);
@@ -563,7 +622,7 @@ function pauseSolutionReplay() {
 }
 
 function toggleSolutionPlayPause() {
-  if (solutionReplayState === 'playing') pauseSolutionReplay();
+  if (solutionReplayState === 'playing' || solutionReplayState === 'stepping') pauseSolutionReplay();
   else resumeSolutionReplay();
 }
 
@@ -620,9 +679,9 @@ function jumpSolutionReplayTo(targetMoveIndex) {
 }
 
 function finishSolutionReplay() {
-  solutionReplayState = 'idle';
+  solutionReplayState = 'paused';
   solutionReplayTimeoutHandle = null;
-  hideSolutionTransport();
+  updateSolutionTransportUI();
 }
 
 // Safe to call unconditionally any time something else is about to make the running replay's
@@ -635,12 +694,14 @@ function cancelSolutionReplay() {
     solutionReplayTimeoutHandle = null;
   }
   solutionReplayState = 'idle';
+  lastColumns = [];
   hideSolutionTransport();
 }
 
 // Swaps Undo/Hint out for the transport the moment a replay starts (see playKnownSolution) -
 // neither does anything useful while one's up.
 function showSolutionTransport() {
+  allowEmptyDealCheckbox.disabled = true;
   undoButton.hidden = true;
   hintButton.hidden = true;
   solutionTransportEl.hidden = false;
@@ -650,6 +711,7 @@ function showSolutionTransport() {
 // And swaps them back whenever the replay goes idle, whichever way that happened
 // (finished, cancelled, or errored).
 function hideSolutionTransport() {
+  allowEmptyDealCheckbox.disabled = false;
   undoButton.hidden = false;
   hintButton.hidden = false;
   solutionTransportEl.hidden = true;
@@ -669,7 +731,7 @@ function setSolutionHint(el, text) {
 // bubbles to the current replay state - called after every transition (resume, pause, a step
 // landing, playKnownSolution's initial paused setup).
 function updateSolutionTransportUI() {
-  const playing = solutionReplayState === 'playing';
+  const playing = solutionReplayState === 'playing' || solutionReplayState === 'stepping';
   // toggleAttribute, not the bare .hidden property - these two are <svg> elements, and
   // unlike plain HTML elements, SVGElement doesn't reliably support the .hidden IDL
   // property reflecting onto the actual attribute. toggleAttribute lives on the base
@@ -681,6 +743,7 @@ function updateSolutionTransportUI() {
   solutionPlayPauseButton.title = label;
   const atStart = solutionMoveIndex === 0;
   const atEnd = !knownSolution || solutionMoveIndex >= knownSolution.winningPath.length;
+  solutionPlayPauseButton.disabled = atEnd;
   solutionBackButton.disabled = solutionReplayState !== 'paused' || atStart;
   solutionForwardButton.disabled = solutionReplayState !== 'paused' || atEnd;
 
@@ -690,7 +753,9 @@ function updateSolutionTransportUI() {
   // it just moves you to before it happened, so naming that group there read as a claim
   // about what pressing Back accomplishes rather than what's coming up next.
   const paused = solutionReplayState === 'paused';
-  setSolutionHint(solutionForwardHintEl, paused ? describeSolutionSection(currentSolutionSectionIndex()) : '');
+  setSolutionHint(solutionForwardHintEl, paused && !atEnd ? describeSolutionSection(currentSolutionSectionIndex()) : '');
+  if (atEnd) announce('Solution complete. Restart or start a new game.');
+  else announce('Solution · ' + solutionMoveIndex + ' of ' + knownSolution.winningPath.length + ' moves');
 }
 
 const UNDO_TRAVEL_MS = 140; // a little snappier than a committed move's 200ms travel - reversing should read as quick
@@ -767,7 +832,7 @@ function animateStockReturnCard(clonedEl, fromRect) {
 }
 
 function undo() {
-  cancelSolutionReplay();
+  if (solutionReplayState !== 'idle' || solving || startingGame || !gameState) return;
   flushPendingRunCompletion(); // a pending completion hasn't pushed to history yet - flush first so the length check below (and "current"/"previous" themselves) reflect the real committed state
   if (history.length === 0) return;
   const current = gameState;
@@ -854,12 +919,13 @@ function commitMove(move, { animate = true } = {}) {
     return;
   }
 
-  // A run completes: let the moved card actually travel to and land in the tableau first -
-  // the same FLIP any ordinary move gets - so the completed run is genuinely visible sitting
-  // there for a beat, THEN sweep it up to its slot. Firing both animations in the same tick
-  // instead makes the card look like it skips straight from the source column to the
-  // completed-run tray without ever landing, because the sweep's clone would be captured from
-  // its pre-move position before render() ever draws the "landed" DOM.
+  // A run completes: let the moved card actually travel to and land in the stack first - the
+  // same FLIP any ordinary move gets - so the completed run is genuinely visible sitting in
+  // the tableau for a beat, THEN sweep it up to its slot. Previously both animations fired in
+  // the same tick, which made the moved card look like it skipped straight from the source
+  // column to the completed-run tray without ever landing (its clone for the sweep was
+  // captured from its pre-move position, since render() had already torn down the "landed"
+  // DOM before the sweep even started).
   const prospectiveDestination = preMoveState.columns[move.to].concat(preMoveState.columns[move.from].slice(move.cardIndex));
   const landedColumns = preMoveState.columns.slice();
   landedColumns[move.from] = finalState.columns[move.from]; // already reveals whatever this move exposes on the source side
@@ -972,26 +1038,48 @@ const DEAL_CARD_STAGGER_MS = 45; // gap between each successively-dealt card sta
 // committed moves, hints, and dealt cards. `fromRect` is either the card's own previous
 // board position (a committed move) or a synthetic one - the stock pile - for a card that
 // never had a real previous position.
-function flipCardFromRect(el, fromRect, { durationMs = 200 } = {}) {
-  const toRect = el.getBoundingClientRect();
-  const dx = fromRect.left - toRect.left;
-  const dy = fromRect.top - toRect.top;
-  if (dx === 0 && dy === 0) return;
-  el.style.visibility = '';
-  el.style.zIndex = '30';
-  el.style.transition = 'none';
-  el.style.transform = `translate(${dx}px, ${dy}px)`;
-  el.getBoundingClientRect(); // force a reflow so the "from" position actually paints...
-  requestAnimationFrame(() => {
-    // ...before this "to" change is what actually gets transitioned.
-    el.style.transition = `transform ${durationMs}ms ease-out`;
-    el.style.transform = 'translate(0px, 0px)';
-  });
-  el.addEventListener('transitionend', () => {
+// A second move or a resize can interrupt the dealing animation. Cancel pending
+// arrivals and settle all transforms, including when no transitionend fires.
+const arrivals = new Set();
+function settleArrivals() {
+  for (const finish of arrivals) finish();
+}
+
+function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0 } = {}) {
+  let timer;
+  const finish = () => {
+    if (!arrivals.delete(finish)) return;
+    clearTimeout(timer);
+    el.removeEventListener('transitionend', finish);
+    el.style.visibility = '';
     el.style.transition = '';
     el.style.transform = '';
     el.style.zIndex = '';
-  }, { once: true });
+  };
+  arrivals.add(finish);
+  const travel = () => {
+    if (!el.isConnected) return finish();
+    const toRect = el.getBoundingClientRect();
+    const dx = fromRect.left - toRect.left;
+    const dy = fromRect.top - toRect.top;
+    if (dx === 0 && dy === 0) return finish();
+    el.style.visibility = '';
+    el.style.zIndex = '30';
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    el.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      if (!arrivals.has(finish)) return;
+      el.addEventListener('transitionend', finish, { once: true });
+      el.style.transition = `transform ${durationMs}ms ease-out`;
+      el.style.transform = 'translate(0px, 0px)';
+      timer = setTimeout(finish, durationMs + 80);
+    });
+  };
+  if (delay > 0) {
+    el.style.visibility = 'hidden';
+    timer = setTimeout(travel, delay);
+  } else travel();
 }
 
 // Flies each just-dealt card in from the stock's position to wherever it actually landed,
@@ -1002,8 +1090,7 @@ function animateDealArrival(dealtCardIds, originRect) {
   dealtCardIds.forEach((id, i) => {
     const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
     if (!el) return; // e.g. it completed a run and was removed again immediately - nothing to animate
-    el.style.visibility = 'hidden';
-    setTimeout(() => flipCardFromRect(el, originRect, { durationMs: 220 }), i * DEAL_CARD_STAGGER_MS);
+    flipCardFromRect(el, originRect, { durationMs: 220, delay: i * DEAL_CARD_STAGGER_MS });
   });
 }
 
@@ -1109,15 +1196,24 @@ function pickBestMove(state, candidateMoves) {
 
 // ---- Rendering ----
 
-function cardFaceHtml(card) {
-  // Touch devices get the small pre-rendered WebP for court cards instead of the full
-  // desktop SVG, for decks that have one - see faceDeckRegistry.js's cardArtPath.
-  const path = cardArtPath(appearance.faceDeck, card.rank, card.suit, { preferMobile: isCoarsePointerDevice() });
-  // Fixed width percentage from the deck's own art proportions (not every deck shares one -
-  // see faceDeckRegistry.js), deliberately not a CSS aspect-ratio/width:auto - see
-  // ui/styles.css's .card .cardArt rule for why.
-  const widthPercent = faceDeckArtWidthPercent(appearance.faceDeck);
-  return `<img class="cardArt" src="${path}" alt="${card.rank} of ${card.suit}" draggable="false" style="width: ${widthPercent}%" />`;
+function faceImage(rank, suit, alt) {
+  const img = document.createElement('img');
+  // Court cards' source art is the one case heavy enough (multi-hundred-KB to multi-MB
+  // autotraced illustrations) to need a smaller pre-rendered replacement on touch devices -
+  // see faceDeckRegistry.js's cardArtPath preferMobile option. Four colors needs the real
+  // SVG to recolor, so it always wins over the mobile swap, on every device.
+  const preferMobile = isCoarsePointerDevice() && !appearance.fourColor;
+  const path = cardArtPath(appearance.faceDeck, rank, suit, { preferMobile });
+  img.className = 'cardArt';
+  img.draggable = false;
+  img.alt = alt;
+  img.src = path;
+  img.style.width = faceDeckArtWidthPercent(appearance.faceDeck) + '%';
+  if (appearance.fourColor) {
+    const deck = FACE_DECKS.find(d => d.id === appearance.faceDeck);
+    applySuitInk(img, path, suit, deck?.theme === 'dark');
+  }
+  return img;
 }
 
 const RANDOM_BACK_ID = 'random'; // the Settings dropdown's sentinel value - see resolveBackId below
@@ -1149,7 +1245,7 @@ function resolveBackId(backSetting, seed) {
 // pre-removal saved back id that backArtPath/findBack can't resolve to anything real.
 function cardBackHtml() {
   const path = backArtPath(resolveBackId(appearance.back, gameState.seed));
-  if (!path) return buildCardBackSvg();
+  
   // Deliberately NOT class="cardArt" - that class is how drag-start tells a face-up (and
   // therefore pickable) card apart from a face-down one.
   return `<img class="cardBackArt" src="${path}" alt="" draggable="false" />`;
@@ -1158,16 +1254,21 @@ function cardBackHtml() {
 // Builds one card element (face-up art or back art), tagged with the data click/drag
 // handling needs. Overlap spacing itself is applied separately, as an inline marginTop, by
 // applyDynamicOverlap - not by anything here.
-function buildCardElement(card, column, cardIndex) {
+function buildCardElement(card, column, cardIndex, start) {
   const el = document.createElement('div');
   el.className = 'card';
   el.dataset.column = String(column);
   el.dataset.cardIndex = String(cardIndex);
   el.dataset.cardId = String(card.id); // stable across renders - how the travel animation finds "the same card" before and after a move
-  el.innerHTML = card.faceUp ? cardFaceHtml(card) : cardBackHtml();
+  if (card.faceUp) el.appendChild(faceImage(card.rank,card.suit,card.rank + ' of ' + card.suit));
+  else el.innerHTML = cardBackHtml();
   // A face-up card that ISN'T a legal pickup (the suited descending run above it breaks
   // here) is visibly dimmed - purely from what's already on screen, no hidden information.
-  if (card.faceUp && !isPickupStart(gameState, column, cardIndex)) {
+  if (card.faceUp && cardIndex >= start) {
+    el.tabIndex = 0;
+    el.setAttribute('role','button');
+    el.setAttribute('aria-label', card.rank + ' of ' + card.suit + ', column ' + (column + 1));
+  } else if (card.faceUp) {
     el.classList.add('notMovable');
   }
   return el;
@@ -1202,56 +1303,102 @@ function stopTimerTick() {
 // the deal's already won, so the total only ever reflects time actually spent looking at an
 // unfinished game, not wall-clock time while the app was closed or backgrounded. Runs
 // regardless of whether the timer is currently displayed - see onShowTimerChange.
-// How often the clock itself gets written to disk while ticking - every 1s would mean
-// 3600 localStorage writes an hour just to track time passing; losing up to this many
-// seconds off the clock on an abrupt close (tab killed, battery dies) is a fine trade for
-// that. The visible timerText still updates every second regardless - see renderTimerText
-// below - only the disk write is throttled.
-const ELAPSED_PERSIST_INTERVAL_S = 20;
-
 function maybeStartTimerTick() {
-  if (timerIntervalHandle || !gameState || isWon(gameState) || document.visibilityState !== 'visible') return;
+  if (solutionReplayState !== 'idle' || timerIntervalHandle || !gameState || isWon(gameState) || document.visibilityState !== 'visible') return;
   timerIntervalHandle = setInterval(() => {
     elapsedSeconds += 1;
     renderTimerText();
-    if (elapsedSeconds % ELAPSED_PERSIST_INTERVAL_S === 0) persistElapsedSeconds();
+    if (elapsedSeconds % 15 === 0) persistElapsedSeconds();
   }, 1000);
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') maybeStartTimerTick();
   else {
+    pauseSolutionReplay();
     stopTimerTick();
+    onBoardPointerCancel();
+    cancelHintSequence();
+    flushPendingRunCompletion();
+    persistGameSession();
     persistElapsedSeconds(); // capture whatever's accrued right now, rather than waiting for the next periodic tick that won't come while hidden
   }
 });
+window.addEventListener('pagehide', () => {
+  pauseSolutionReplay();
+  flushPendingRunCompletion();
+  persistGameSession();
+  persistElapsedSeconds();
+});
 
 function render() {
+  settleArrivals();
+  onBoardPointerCancel();
+  cancelHintSequence();
+  newGameButton.textContent = hasActiveAttempt() ? 'Give Up' : 'New Game';
+  updateFourColorVisibility();
+  const dealCount = gameState.stock.length / 10;
+  stockRowEl.disabled = solutionReplayState !== 'idle' || dealCount === 0;
+  boardEl.inert = solutionReplayState !== 'idle';
+  stockRowEl.setAttribute('aria-label', 'Deal from stock. ' + dealCount + ' deals left.');
+  dealLabelEl.textContent = dealCount ? 'Deal' : '';
+  const stockKey = [dealCount, appearance.back, gameState.seed].join(':');
+  if (stockKey !== stockEl.dataset.key) {
+    renderStock();
+    stockEl.dataset.key = stockKey;
+  }
+  selectPalette(appearance.faceDeck, appearance.fourColor);
+  const completedKey = [appearance.faceDeck, appearance.fourColor, ...gameState.completedRuns].join(':');
+  if (completedKey !== completedRowEl.dataset.key) {
+    renderCompletedRow();
+    completedRowEl.dataset.key = completedKey;
+  }
+  const isStuck = solutionReplayState === 'idle' && !runCompletionAnimating && renderStatus();
+  if (solutionReplayState !== 'idle') updateSolutionTransportUI();
   renderBoard();
-  renderStock();
-  renderCompletedRow();
-  const isStuck = renderStatus();
   undoButton.disabled = history.length === 0;
   renderTimerText();
   if (isWon(gameState)) stopTimerTick(); else maybeStartTimerTick();
   persistGameSession();
-  if (isStuck) maybeOfferNewDeal();
+  if (isStuck && !startingGame) maybeOfferNewDeal();
 }
 
+// Immutable column arrays make it possible to leave unchanged stacks alone.
+// Only the source and destination normally need new card elements.
+let lastColumns = [];
+let lastStyle = '';
 function renderBoard() {
-  discardPeekState(); // about to tear down every card element - any peek's elements would be stale/detached, and restoring a doomed element's margin would be pointless anyway
-  boardEl.innerHTML = '';
-  const columnEls = gameState.columns.map((column, columnIndex) => {
-    const columnEl = document.createElement('div');
-    columnEl.className = 'column';
-    columnEl.dataset.column = String(columnIndex);
-    column.forEach((card, cardIndex) => {
-      columnEl.appendChild(buildCardElement(card, columnIndex, cardIndex));
+  // About to tear down every card element - any peek's elements would be stale/detached,
+  // and restoring a doomed element's margin would be pointless anyway.
+  discardPeekState();
+  const style = appearance.faceDeck + ':' + appearance.fourColor + ':' + resolveBackId(appearance.back, gameState.seed);
+  const columns = gameState.columns;
+  const focusId = document.activeElement?.closest('.card')?.dataset.cardId;
+  if (!boardEl.children.length) {
+    columns.forEach((_, index) => {
+      const el = document.createElement('div');
+      el.className = 'column';
+      el.dataset.column = String(index);
+      el.setAttribute('role', 'group');
+      el.setAttribute('aria-label', 'Column ' + (index + 1));
+      boardEl.appendChild(el);
     });
-    boardEl.appendChild(columnEl);
-    return columnEl;
+  }
+  columns.forEach((column, index) => {
+    const el = boardEl.children[index];
+    // The model is immutable, but DOM animation and drag state are not. A
+    // missing card or an unfinished visual effect invalidates this stack.
+    const clean = el.children.length === column.length && !el.querySelector('[style*="visibility: hidden"]');
+    if (column === lastColumns[index] && lastStyle === style && clean) return;
+    const start = runStart(column);
+    delete el.dataset.layout;
+    el.replaceChildren(...column.map((card, cardIndex) => buildCardElement(card, index, cardIndex, start)));
+    el.classList.toggle('vacant', column.length === 0);
   });
-  applyDynamicOverlap(columnEls);
+  lastColumns = columns;
+  lastStyle = style;
+  applyDynamicOverlap(Array.from(boardEl.children));
+  if (focusId != null) boardEl.querySelector(`.card[data-card-id="${focusId}"]`)?.focus({preventScroll:true});
 }
 
 // Default ("natural"/uncompressed) overlap, as a fraction of card height, for a card whose
@@ -1272,17 +1419,6 @@ const HARD_FLOOR_PX = 5; // absolute last resort, only to dodge literal offscree
 // sequence and aren't part of what you could actually pick up (see the "notMovable" dimming
 // in buildCardElement, which uses this same check). Every suffix of the real run is itself
 // a valid pickup, so the first index isPickupStart agrees with is the run's own top card.
-function movableRunStartIndex(columnIndex, column) {
-  for (let i = 0; i < column.length; i++) {
-    if (isPickupStart(gameState, columnIndex, i)) return i;
-  }
-  return column.length;
-}
-
-// A column's face-down cards are always a contiguous prefix (the invariant the engine
-// itself maintains) - this just finds where that prefix ends. topGapCount is 0 when the
-// movable run is just the one exposed card by itself - nothing covers it, so there's no
-// "top of run" gap to protect at all.
 function countStepTypes(column, runStartIndex) {
   const faceDownCount = column.findIndex((card) => card.faceUp);
   const fd = faceDownCount < 0 ? 0 : faceDownCount;
@@ -1375,33 +1511,46 @@ function applyDynamicOverlap(columnEls) {
   if (!widthSample) return;
   const columnWidth = widthSample.getBoundingClientRect().width;
   if (!columnWidth) return;
-  const cardHeight = columnWidth * (280 / 200);
+  // Measure the actual controls, including the replay transport and safe
+  // areas. Reserve the footer on landscape too, not just split portrait.
 
-  const boardTop = boardEl.getBoundingClientRect().top;
-  let availableHeight;
-  if (isPortraitTwoRowLayout()) {
-    // The row1/row2 boundary is a FIXED point - always exactly halfway between the top of
-    // the tableau and the top of the floating Undo button - rather than wherever row 1's
-    // own content happens to end. Setting the grid's row tracks to that same fixed height
-    // (instead of leaving them to size themselves off content) is what locks it in place;
-    // from there, only each row's own card compression (computeColumnSteps) adapts as its
-    // stacks get longer, never the boundary itself.
-    const undoTop = undoButton.getBoundingClientRect().top;
-    const rowGapPx = parseFloat(getComputedStyle(boardEl).rowGap) || 0;
-    const totalAvailable = undoTop - boardTop - BOARD_BOTTOM_MARGIN_PX;
-    const half = Math.max(cardHeight, (totalAvailable - rowGapPx) / 2);
-    boardEl.style.gridTemplateRows = `${half}px ${half}px`;
-    availableHeight = half;
-  } else {
-    boardEl.style.gridTemplateRows = '';
-    availableHeight = Math.max(cardHeight, window.innerHeight - boardTop - BOARD_BOTTOM_MARGIN_PX);
-  }
-  const availableExtra = availableHeight - cardHeight;
+  const boardTop = boardEl.getBoundingClientRect().top + parseFloat(getComputedStyle(boardEl).paddingTop);
+  const isSplit = isPortraitTwoRowLayout();
+  const footer = solutionTransportEl.hidden ? undoButton : solutionTransportEl;
+  const bottom = footer.getBoundingClientRect().top;
+  const rowGapPx = isSplit ? parseFloat(getComputedStyle(boardEl).rowGap) || 0 : 0;
+  const room = bottom - boardTop - BOARD_BOTTOM_MARGIN_PX - rowGapPx - (isSplit && !solutionTransportEl.hidden ? 32 : 0);
+  const availableHeight = Math.max(65, room / (isSplit ? 2 : 1));
+  // On a wide, short display preserve space for a stack, not just one giant
+  // card. When even the hard floor would overflow, scale the board down.
+  const longest = Math.max(...gameState.columns.map(c => c.length));
+  const maxCardHeight = Math.max(45, Math.min(availableHeight * .65,
+    availableHeight - 5 * Math.max(0, longest - 1)));
+  const gridStyle = getComputedStyle(boardEl);
+  const side = parseFloat(gridStyle.paddingLeft) + parseFloat(gridStyle.paddingRight);
+  const count = isSplit ? 5 : 10;
+  const gap = parseFloat(gridStyle.columnGap) || 0;
+  const maxWidth = Math.ceil(count * maxCardHeight / 1.4 + gap * (count - 1) + side);
+  const targetWidth = maxWidth + 'px';
+  if (boardEl.style.maxWidth !== targetWidth) boardEl.style.maxWidth = targetWidth;
+  const width = widthSample.getBoundingClientRect().width;
+  const cardHeight = width * 1.4;
+  const rows = isSplit ? `${availableHeight}px ${availableHeight}px` : '';
+  if (boardEl.style.gridTemplateRows !== rows) boardEl.style.gridTemplateRows = rows;
+  const availableExtra = Math.max(0, availableHeight - cardHeight);
 
   columnLayoutMetrics = columnEls.map((columnEl, columnIndex) => {
     const column = gameState.columns[columnIndex];
-    const runStartIndex = movableRunStartIndex(columnIndex, column);
+    const runStartIndex = runStart(column);
+    const layoutKey = [width, availableHeight, runStartIndex, column.length, column.findIndex(c => c.faceUp)].join(':');
+    if (columnEl.dataset.layout === layoutKey && columnEl.firstElementChild?.style.marginTop) {
+      return columnLayoutMetrics[columnIndex];
+    }
+    columnEl.dataset.layout = layoutKey;
     const { faceDownStep, faceUpTopStep, faceUpInteriorStep } = computeColumnSteps(column, cardHeight, availableExtra, runStartIndex);
+    const { fd, topGapCount, interiorFu } = countStepTypes(column, runStartIndex);
+    const needed = fd * faceDownStep + topGapCount * faceUpTopStep + interiorFu * faceUpInteriorStep;
+    const fit = needed > availableExtra ? availableExtra / needed : 1;
 
     Array.from(columnEl.children).forEach((cardEl, cardIndex) => {
       if (cardIndex === 0) {
@@ -1416,10 +1565,10 @@ function applyDynamicOverlap(columnEls) {
       } else {
         step = faceUpInteriorStep;
       }
-      cardEl.style.marginTop = `${step - cardHeight}px`;
+      cardEl.style.marginTop = `${step * fit - cardHeight}px`;
     });
 
-    return faceUpTopStep;
+    return faceUpTopStep * fit;
   });
 }
 
@@ -1433,20 +1582,18 @@ function renderStock() {
   stockEl.innerHTML = '';
   const dealsRemaining = Math.floor(gameState.stock.length / gameState.columns.length);
   stockEl.classList.toggle('empty', dealsRemaining === 0);
-  const stockWidth = stockEl.getBoundingClientRect().width;
-  const stepPx = stockWidth * STOCK_LAYER_WIDTH_FRACTION;
+
   for (let i = dealsRemaining - 1; i >= 0; i--) {
-    const layerEl = document.createElement('div');
+    const layerEl = document.createElement('span');
     layerEl.className = 'card stockLayer';
-    layerEl.style.transform = `translateX(${-i * stepPx}px)`;
+    layerEl.style.transform = `translateX(${-i * STOCK_LAYER_WIDTH_FRACTION * 100}%)`;
     layerEl.innerHTML = cardBackHtml();
     stockEl.appendChild(layerEl);
   }
   // #dealLabel's CSS pins its right edge to the stock's own (stable) right edge; its left
   // edge is pushed out here, per render, to match however far the fanned layers currently
   // extend - so the label is centered on the whole visible stack, not just the frontmost card.
-  const fanWidth = Math.max(0, dealsRemaining - 1) * stepPx;
-  dealLabelEl.style.left = `${-fanWidth}px`;
+  dealLabelEl.style.left = "0";
 }
 
 // Fires just before a deal actually commits: clones the current frontmost stock layer into
@@ -1489,7 +1636,7 @@ function renderCompletedRow() {
     const suit = gameState.completedRuns[i];
     if (suit) {
       slot.classList.add('filled');
-      slot.innerHTML = `<img src="${cardArtPath(appearance.faceDeck, 1, suit)}" alt="${suit} completed" />`;
+      slot.appendChild(faceImage(1, suit, suit + ' completed'));
     }
     completedRowEl.appendChild(slot);
   }
@@ -1520,8 +1667,9 @@ function renderStatus() {
 // exists. ----
 
 function handleCardTap(columnIndex, cardIndex) {
-  if (cardIndex === null) return; // tapped empty space - nothing to pick up
-  const tappedCard = gameState.columns[columnIndex][cardIndex];
+  if (cardIndex === null || solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return; // tapped empty space - nothing to pick up
+  const tappedCard = gameState.columns[columnIndex]?.[cardIndex];
+  if (!tappedCard?.faceUp) return;
 
   // Re-tapping the exact card a tap-move just placed, when it had more than one legal
   // destination at the time it was picked up, advances to the next one rather than
@@ -1551,9 +1699,7 @@ function handleCardTap(columnIndex, cardIndex) {
     // redundant and visually busy. A face-down tap, or the one exposed/last card with
     // genuinely nowhere to go (nothing covers it, so peek never had anything to open up
     // there), has no peek to show instead, so it still needs the shake as its only feedback.
-    if (!cardHasPeekableCover(columnIndex, cardIndex)) {
-      flashNoLegalMove(columnIndex, cardIndex);
-    }
+    flashNoLegalMove(columnIndex, cardIndex);
     return;
   }
   const preMoveState = gameState;
@@ -1609,46 +1755,35 @@ function flashNoLegalMove(columnIndex, cardIndex) {
 }
 
 function handleStockTap() {
-  const dealMove = legalMoves(gameState).find((m) => m.type === 'deal');
+  if (solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return;
+  cancelHintSequence();
+  const dealMove = canDeal(gameState) ? {type:'deal'} : null;
   if (dealMove) {
     commitMove(dealMove);
   } else {
     // Most commonly: a column is empty and "allow dealing onto an empty column" is off -
     // the same shake as any other blocked tap, instead of silently doing nothing.
     flashNoMove(stockEl);
+    announce(gameState.stock.length ? 'Fill every empty column before dealing.' : 'No stock deals left.');
   }
 }
 
-// ---- "Peek": pressing any buried card - movable or not - temporarily opens up the gap
-// before the card covering it to its default, uncompressed size - exactly as if the stack
-// only had a few cards in it - rather than floating a scaled copy over whatever still covers
-// it. Every card after that point shifts down with it, in normal flow, which also means the
-// rest of the stack is briefly less compressed, making each of those easier to individually
-// hover onto in turn. Holding and sliding across other such cards swaps the peek to follow
-// the pointer, like a finger dragged across a hand of real cards to read them one at a time.
-// A movable card's peek is only ever a "before the drag" moment, though: the instant the
-// pointer actually crosses the drag threshold on one, onBoardPointerMove clears the peek and
-// hands off to a real drag, whose own ghost already shows the card clearly. ----
-
-const PEEK_LINGER_MS = 500; // how long a peek stays open after release - long enough for a quick tap's peek to actually be read, not just flash
-
-let peekState = null; // { peekedEl, coveringEl, originalMarginTop } - null whenever nothing's being peeked
-let peekLingerTimeout = null;
-
-// Whether a peek could ever do anything useful here: face-up, with another card actually
-// covering it. Deliberately NOT restricted to not-currently-movable cards - a genuinely
-// movable card gets the exact same "let me see it" moment during the hold before the drag
-// threshold is crossed (see onBoardPointerMove, which already clears the peek and hands off
-// to a real drag the instant one actually starts). The exposed/last card of a column has
-// nothing covering it - there'd be no gap for a peek to open - so it's excluded here too,
-// the same as a tap on it with nowhere to go still falls through to the ordinary shake.
+// "Peek": pressing any buried card - movable or not - temporarily opens up real room for it,
+// rather than floating a scaled copy over whatever still covers it - the card directly below
+// it gets its default, uncompressed gap (see applyDynamicOverlap) instead of its current
+// compressed one, exactly as if the stack only had a few cards in it. Every card after that
+// one shifts down with it, in normal flow, with no transform/z-index trick needed - which
+// also means the rest of the stack keeps its own normal spacing for as long as the peek is
+// open, making each of those easier to individually hover onto in turn. Deliberately doesn't
+// touch coloration at all - a not-currently-movable card stays just as dimmed through a peek
+// as it was before one, since the point is only to make room to see it, not to also make it
+// look like something it isn't (legally movable).
 function cardHasPeekableCover(columnIndex, cardIndex) {
   const column = gameState.columns[columnIndex];
   const card = column?.[cardIndex];
   if (!(card && card.faceUp && cardIndex + 1 < column.length)) return false;
-  // See peekWouldOpenRoom (defined below, but hoisting makes it safe to call here): a cover
-  // that's already revealed at least as much as a peek would open it up to has nothing left
-  // for a peek to usefully do.
+  // A cover that's already revealed at least as much as a peek would open it up to has
+  // nothing left for a peek to usefully do - see peekWouldOpenRoom below.
   return peekWouldOpenRoom(columnIndex, cardIndex);
 }
 
@@ -1657,33 +1792,24 @@ function isPeekableCard(cardEl, columnIndex, cardIndex) {
   return cardHasPeekableCover(columnIndex, cardIndex);
 }
 
-// The gap a card of this type would get at full, uncompressed default spacing (the same
-// fractions computeColumnSteps falls back from, not whatever compressed value it actually
-// landed on) - this is what "a few cards on the stack" spacing looks like.
-const PEEK_EXPANSION_FACTOR = 1; // how much of the way to the full, uncompressed default gap a peek actually opens to
-
+// The gap a card of this type would get at full, uncompressed default spacing - this is
+// what "a few cards on the stack" spacing looks like.
 function defaultOverlapMarginTopPx(cardEl, faceUp) {
   // Measured from the .column's own box, not cardEl's - same reference applyDynamicOverlap
   // uses for every other margin-top on the board. cardEl itself is 10% bigger on screen
   // (".column .card" in styles.css), so measuring it directly would judge "is this worth
   // opening further?" on a different ruler than the one that set the current margin in the
-  // first place - the two margins being compared need to come from the same ruler, or
-  // comparing them at all doesn't mean anything, regardless of which ruler either used.
+  // first place.
   const columnWidth = cardEl.closest('.column').getBoundingClientRect().width;
   const cardHeight = columnWidth * (280 / 200);
-  const fraction = (faceUp ? FACE_UP_DEFAULT_FRACTION : FACE_DOWN_DEFAULT_FRACTION) * PEEK_EXPANSION_FACTOR;
+  const fraction = faceUp ? FACE_UP_DEFAULT_FRACTION : FACE_DOWN_DEFAULT_FRACTION;
   return cardHeight * fraction - cardHeight;
 }
 
 // A peek is only useful if it would actually open up MORE room than the covering card
-// already has. applyDynamicOverlap only ever compresses a card BELOW its own uncompressed
-// default (never past it - see computeColumnSteps's priority cascade, which only shrinks a
-// gap when the column doesn't fit at full spacing) - so a card already sitting at or beyond
-// the peek's own (smaller, 75%-of-default) target gets no benefit from "opening up to" that
-// target. Applying it anyway would shrink an already-more-open gap down to the peek's
-// target, visibly scrunching the card instead of revealing more of it. Margins here are
-// negative (more negative = more overlap/less revealed), so "already revealed enough" means
-// the current margin is already greater than (less negative than) the peek's target.
+// already has. Margins here are negative (more negative = more overlap/less revealed), so
+// "already revealed enough" means the current margin is already greater than (less negative
+// than) the peek's own target.
 const PEEK_EPSILON_PX = 0.5; // guards against float rounding making an already-equal gap look "smaller"
 function peekWouldOpenRoom(columnIndex, cardIndex) {
   const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
@@ -1695,10 +1821,16 @@ function peekWouldOpenRoom(columnIndex, cardIndex) {
   return currentMarginTop < targetMarginTop - PEEK_EPSILON_PX;
 }
 
+const PEEK_LINGER_MS = 500; // how long a peek stays open after release - long enough for a quick tap's peek to actually be read, not just flash
+let peekState = null; // { peekedEl, coveringEl, originalMarginTop } - null whenever nothing's being peeked
+let peekLingerTimeout = null;
+
 // Undoes whatever peekState is currently holding open, restoring the covering card's actual
 // (possibly still-compressed) spacing - the normal end of a peek. Doesn't touch the DOM at
 // all if nothing's open, so it's always safe to call speculatively.
 function clearPeek() {
+  clearTimeout(peekLingerTimeout);
+  peekLingerTimeout = null;
   if (!peekState) return;
   peekState.coveringEl.style.marginTop = peekState.originalMarginTop;
   peekState.coveringEl.classList.remove('peekMakingRoom');
@@ -1709,10 +1841,8 @@ function clearPeek() {
 // about to be torn down anyway (a fresh renderBoard), where restoring a soon-to-be-deleted
 // element's margin would be pointless and the elements may already be stale.
 function discardPeekState() {
-  if (peekLingerTimeout) {
-    clearTimeout(peekLingerTimeout);
-    peekLingerTimeout = null;
-  }
+  clearTimeout(peekLingerTimeout);
+  peekLingerTimeout = null;
   peekState = null;
 }
 
@@ -1720,21 +1850,17 @@ function discardPeekState() {
 // lingering, since this is only ever called while the pointer is still actively down and
 // moving. `columnIndex`/`cardIndex` are only needed when opening a new peek.
 function setPeekingElement(cardEl, columnIndex, cardIndex) {
-  if (peekLingerTimeout) {
-    clearTimeout(peekLingerTimeout);
-    peekLingerTimeout = null;
-  }
+  clearTimeout(peekLingerTimeout);
+  peekLingerTimeout = null;
   if (peekState && peekState.peekedEl === cardEl) return;
   clearPeek();
   if (!cardEl) return;
-
   // isPeekableCard already guarantees this card isn't the exposed/last one, so a covering
   // card at cardIndex + 1 always exists.
   const columnEl = cardEl.closest('.column');
   const coveringEl = columnEl?.querySelector(`.card[data-card-index="${cardIndex + 1}"]`);
   if (!coveringEl) return;
   const coveringCard = gameState.columns[columnIndex][cardIndex + 1];
-
   const originalMarginTop = coveringEl.style.marginTop;
   coveringEl.classList.add('peekMakingRoom');
   coveringEl.style.marginTop = `${defaultOverlapMarginTopPx(coveringEl, coveringCard.faceUp)}px`;
@@ -1746,14 +1872,8 @@ function setPeekingElement(cardEl, columnIndex, cardIndex) {
 // at all) still gives a real moment to read the card.
 function schedulePeekDismiss() {
   if (!peekState || peekLingerTimeout) return;
-  peekLingerTimeout = setTimeout(() => {
-    clearPeek();
-    peekLingerTimeout = null;
-  }, PEEK_LINGER_MS);
+  peekLingerTimeout = setTimeout(() => { clearPeek(); }, PEEK_LINGER_MS);
 }
-
-// ---- Pointer handling: one pointerdown-move-up cycle decides for itself whether it was a
-// tap (handled above) or an actual drag (handled below), based on how far the pointer moved. ----
 
 function cardRunCardElements(columnEl, fromCardIndex) {
   return Array.from(columnEl.querySelectorAll('.card')).filter((el) => Number(el.dataset.cardIndex) >= fromCardIndex);
@@ -1771,6 +1891,16 @@ function buildDragGhost(cardElements, pointerEvent) {
     // precedes it here), while every card after it keeps the spacing it already had, since
     // that's still correct for its position within this same run.
     if (i === 0) clone.style.marginTop = '0px';
+    // ...except the very next one: a card's OWN margin-top controls how much of the card
+    // BEFORE it gets revealed, not itself (see computeColumnSteps' faceUpTopStep - "the one
+    // gap that exposes the run's own top card"), so it's this card's margin, not the run's
+    // top card's own, that has to open up to actually reveal the run's top (highest-ranked,
+    // least-exposed) card. Floating free in the ghost, it isn't held to the column's height
+    // budget anymore - show it at its full, uncompressed spacing rather than whatever the
+    // column had it compressed down to. el (not clone) is used for the column-width lookup
+    // below - clone isn't attached to a .column yet (it's about to go into the ghost
+    // instead), but el still is.
+    else if (i === 1) clone.style.marginTop = `${defaultOverlapMarginTopPx(el, true)}px`;
     ghost.appendChild(clone);
   });
   document.body.appendChild(ghost);
@@ -1810,6 +1940,7 @@ function computeHintTargetPosition(toColumn) {
 function cancelHintSequence() {
   if (!hintAnimating) return;
   hintCancelled = true;
+  hintVersion++;
   hintAnimating = false;
   hintCleanupCurrent?.();
   hintCleanupCurrent = null;
@@ -1818,6 +1949,7 @@ function cancelHintSequence() {
 // Demonstrates one move (there and back), then calls onDone - the caller chains these to
 // play a whole list in sequence.
 function animateHintMove(move, onDone) {
+  const version = hintVersion;
   const columnEl = boardEl.querySelector(`.column[data-column="${move.from}"]`);
   const cardElements = cardRunCardElements(columnEl, move.cardIndex);
   const startRect = cardElements[0].getBoundingClientRect();
@@ -1832,7 +1964,7 @@ function animateHintMove(move, onDone) {
       destColumnEl.classList.remove('hintFlash');
     };
     setTimeout(() => {
-      if (hintCancelled) return;
+      if (hintCancelled || version !== hintVersion) return;
       hintCleanupCurrent();
       hintCleanupCurrent = null;
       onDone();
@@ -1852,17 +1984,17 @@ function animateHintMove(move, onDone) {
   const target = computeHintTargetPosition(move.to);
 
   requestAnimationFrame(() => {
-    if (hintCancelled) return;
+    if (hintCancelled || version !== hintVersion) return;
     ghost.style.transition = `left ${HINT_TRAVEL_MS}ms ease-in-out, top ${HINT_TRAVEL_MS}ms ease-in-out`;
     ghost.style.left = `${target.left}px`;
     ghost.style.top = `${target.top}px`;
   });
   setTimeout(() => {
-    if (hintCancelled) return;
+    if (hintCancelled || version !== hintVersion) return;
     ghost.style.left = `${startRect.left}px`;
     ghost.style.top = `${startRect.top}px`;
     setTimeout(() => {
-      if (hintCancelled) return;
+      if (hintCancelled || version !== hintVersion) return;
       hintCleanupCurrent();
       hintCleanupCurrent = null;
       onDone();
@@ -1893,121 +2025,80 @@ function filterHintMoves(moves) {
 }
 
 function showHint() {
+  if (solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return;
   if (hintAnimating) return; // a sequence is already playing - let it finish
-  const moves = filterHintMoves(legalMoves(gameState).filter((m) => m.type === 'move'));
+  const transfers = legalMoves(gameState).filter(m => m.type === 'move');
+  const preferred = filterHintMoves(transfers);
+  const moves = preferred.length ? preferred : transfers.filter(m => gameState.columns[m.to].length || m.cardIndex);
+  if (!moves.length && canDeal(gameState)) {
+    stockRowEl.classList.add('hintFlash');
+    setTimeout(() => stockRowEl.classList.remove('hintFlash'), 1000);
+    announce('Try dealing the next row.');
+    return;
+  }
   if (moves.length === 0) {
     flashNoMove(document.getElementById('hintButton'));
     return; // genuinely nothing to demonstrate right now
   }
+  if (gameState !== hintCycleState) {
+    hintCycleState = gameState;
+    hintCycleOffset = 0;
+  }
+  const shown = moves.slice(hintCycleOffset, hintCycleOffset + 3);
+  hintCycleOffset += shown.length;
+  if (hintCycleOffset >= moves.length) hintCycleOffset = 0; // next press starts a fresh cycle
   hintAnimating = true;
+  hintVersion++;
   hintCancelled = false;
-  playHintSequence(moves, 0);
+  playHintSequence(shown, 0);
 }
 
 // x = column's horizontal center (column widths are uniform, so this is stable); y = the
 // column's top edge rather than its vertical center, since content height (card count)
 // varies column to column but every column in the same grid row shares the same top - a
 // clean row discriminator in the two-row portrait layout.
-function columnPosition(columnIndex) {
-  const columnEl = boardEl.querySelector(`.column[data-column="${columnIndex}"]`);
-  const rect = columnEl.getBoundingClientRect();
-  return { x: rect.left + rect.width / 2, y: rect.top, rect };
-}
-
-// Picks a legal destination the dragged card has moved MORE than halfway toward - i.e. its
-// current position is closer to that column's position than to the origin column's - OR
-// it's simply overlapping that column at all (covers adjacent columns, where "more than
-// halfway" can be a bigger ask than it should be even though the intent is obvious). Among
-// everything that clears either bar, the nearest one wins. Explicitly: "it's easy to undo
-// a bad guess, so default to moving it somewhere" rather than snapping back on anything
-// short of fully landed.
-function resolveDropColumn(ghostEl, fromColumn, candidateColumns) {
-  const ghostRect = ghostEl.getBoundingClientRect();
-  const ghostX = ghostRect.left + ghostRect.width / 2;
-  const ghostY = ghostRect.top;
-  const origin = columnPosition(fromColumn);
-  const distanceToOrigin = Math.hypot(ghostX - origin.x, ghostY - origin.y);
-
-  let best = null;
-  let bestDistance = Infinity;
-  for (const columnIndex of candidateColumns) {
-    const dest = columnPosition(columnIndex);
-    const distanceToDestination = Math.hypot(ghostX - dest.x, ghostY - dest.y);
-    const pastTheHalfwayPoint = distanceToDestination < distanceToOrigin;
-    const overlapsDestination = ghostRect.left < dest.rect.right && ghostRect.right > dest.rect.left
-      && ghostRect.top < dest.rect.bottom && ghostRect.bottom > dest.rect.top;
-    if ((pastTheHalfwayPoint || overlapsDestination) && distanceToDestination < bestDistance) {
-      bestDistance = distanceToDestination;
-      best = columnIndex;
-    }
-  }
-  return best;
-}
-
 function onBoardPointerDown(event) {
-  // Deliberately NOT an armed/two-tap affordance like the dialog backdrops below - a couple
-  // of stray taps on the board while watching a replay (easy to do while thinking you're
-  // tapping a transport button) must never be able to cancel it on their own. The only way
-  // out of a replay is an explicit action elsewhere (New Game, Restart, letting it finish).
-  if (solutionReplayState !== 'idle') return; // a replay is up (playing, paused, or stepping) - the board is fully inert
-  if (runCompletionAnimating) return; // showing a transient, not-yet-committed board - too brief a window to need the arm/cancel treatment above
-
-  const cardEl = event.target.closest('.card');
-  const columnEl = event.target.closest('.column');
-  if (!columnEl) return;
-
-  cancelHintSequence(); // the player is interacting with the board now - the demo's done its job
-
-  const column = Number(columnEl.dataset.column);
-  const cardIndex = cardEl ? Number(cardEl.dataset.cardIndex) : null;
-  // Only a face-up card (never empty space on a non-empty column, never a face-down card)
-  // can start a drag; tapping empty space is still handled, just with no drag possible.
-  const dragCandidateEl = cardEl && cardEl.querySelector('.cardArt') ? cardEl : null;
-
-  if (isPeekableCard(cardEl, column, cardIndex)) setPeekingElement(cardEl, column, cardIndex);
-
-  pendingPointer = {
-    column,
-    cardIndex,
-    startX: event.clientX,
-    startY: event.clientY,
-    pointerId: event.pointerId,
-    captureEl: dragCandidateEl || columnEl,
-    dragCandidateEl,
-    dragging: false,
-    ghost: null,
-    hiddenEls: [],
-    // Tracks whichever card is currently hovered, and where the pointer was the moment it
-    // started hovering THAT one specifically - see onBoardPointerMove's horizontal-dominance
-    // check, which measures from here rather than from startX/startY. Sliding down a column
-    // to reach a card already spends plenty of vertical distance from the original press;
-    // measuring from the original press would mean that descent counts against a later
-    // sideways move forever, even once the pointer isn't going anywhere but sideways anymore.
-    hoveredEl: cardEl,
-    hoverOriginX: event.clientX,
-    hoverOriginY: event.clientY,
+  if (!gameState || pendingPointer || event.isPrimary === false || event.button !== 0 ||
+      solving || startingGame || solutionReplayState !== 'idle' || runCompletionAnimating) return;
+  const el = event.target.closest('.card');
+  if (!el?.querySelector('.cardArt')) return;
+  settleArrivals();
+  cancelHintSequence();
+  clearPeek();
+  const column = Number(el.dataset.column);
+  const cardIndex = Number(el.dataset.cardIndex);
+  const pending = {
+    column, cardIndex, startX: event.clientX, startY: event.clientY,
+    pointerId: event.pointerId, pointerType: event.pointerType, captureEl: boardEl,
+    dragging: false, ghost: null, hiddenEls: [], didPeek: false, browsing: false,
+    hoveredEl: el, hoveredCardIndex: cardIndex, hoverOriginX: event.clientX, hoverOriginY: event.clientY
   };
-  pendingPointer.captureEl.setPointerCapture(event.pointerId);
-  pendingPointer.captureEl.addEventListener('pointermove', onBoardPointerMove);
-  pendingPointer.captureEl.addEventListener('pointerup', onBoardPointerUp);
-  pendingPointer.captureEl.addEventListener('pointercancel', onBoardPointerCancel);
+  pendingPointer = pending;
+  if (isPeekableCard(el, column, cardIndex)) {
+    pending.hold = setTimeout(() => {
+      if (pendingPointer === pending && !pending.dragging) {
+        setPeekingElement(el, column, cardIndex);
+        pending.didPeek = true;
+      }
+    }, PEEK_HOLD_MS);
+  }
+  try { boardEl.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+  boardEl.addEventListener('pointermove', onBoardPointerMove);
+  boardEl.addEventListener('pointerup', onBoardPointerUp);
+  boardEl.addEventListener('pointercancel', onBoardPointerCancel);
+  boardEl.addEventListener('lostpointercapture', onBoardPointerCancel);
 }
 
-// Actually starts a real drag for the given pickup, building the ghost and hiding the
-// originals - shared by both ways a drag can begin (pressed directly on a movable card, or
-// slid from an invalid one onto a movable one - see onBoardPointerMove). Updates
-// pending.column/cardIndex to match, since the second case picks up a different card than
-// whatever was originally pressed. Deliberately doesn't touch any open peek: the gap it
-// opened stays open for the whole drag rather than snapping shut right as it starts; a
-// successful drop re-renders everything fresh anyway (discardPeekState in renderBoard), and a
-// failed one explicitly closes it back up in animateGhostReturn, once the original cards are
-// actually visible again to close it against.
 function beginDrag(pending, column, cardIndex, event) {
   pending.column = column;
   pending.cardIndex = cardIndex;
-  const columnEl = boardEl.querySelector(`.column[data-column="${column}"]`);
+  const columnEl = boardEl.children[column];
   const cardElements = cardRunCardElements(columnEl, cardIndex);
   const originRect = cardElements[0].getBoundingClientRect(); // remembered so an invalid drop can animate smoothly back to it
+  // The CURRENT event, not pending.startX/Y - a drag that began out of a peek-hop can start
+  // well after (and well away from) the original press, once horizontal movement finally
+  // confirms it; grabbing the offset from the stale original point would make the ghost
+  // jump to line up with a press position the drag never actually started from.
   const { ghost, grabOffsetX, grabOffsetY } = buildDragGhost(cardElements, event);
   pending.dragging = true;
   pending.ghost = ghost;
@@ -2021,67 +2112,70 @@ function beginDrag(pending, column, cardIndex, event) {
 
 function onBoardPointerMove(event) {
   const pending = pendingPointer;
-  if (!pending || !pending.dragCandidateEl) return;
-
+  if (!pending || event.pointerId !== pending.pointerId) return;
   const dx = event.clientX - pending.startX;
   const dy = event.clientY - pending.startY;
-
   if (!pending.dragging) {
-    // Follows the pointer across whatever not-currently-movable card is under it right now,
-    // independent of the drag-threshold check below - a held-down press can slide across
-    // several such cards, each one taking its turn being expanded, without ever moving far
-    // enough (or onto a genuinely movable card) to trigger a real drag.
-    const hoveredCardEl = document.elementFromPoint(event.clientX, event.clientY)?.closest('.card');
-    let hoveredColumn = null;
-    let hoveredCardIndex = null;
-    if (hoveredCardEl) {
-      const hoveredColumnEl = hoveredCardEl.closest('.column');
-      hoveredColumn = hoveredColumnEl ? Number(hoveredColumnEl.dataset.column) : null;
-      hoveredCardIndex = Number(hoveredCardEl.dataset.cardIndex);
-      if (isPeekableCard(hoveredCardEl, hoveredColumn, hoveredCardIndex)) setPeekingElement(hoveredCardEl, hoveredColumn, hoveredCardIndex);
-    }
-    // Resets the "how far has the pointer moved horizontally" reference every time what's
-    // actually under it changes - see the comment on hoveredEl/hoverOriginX/Y in
-    // onBoardPointerDown for why this has to be separate from startX/startY.
-    if (hoveredCardEl !== pending.hoveredEl) {
-      pending.hoveredEl = hoveredCardEl;
-      pending.hoverOriginX = event.clientX;
-      pending.hoverOriginY = event.clientY;
-    }
-
-    // Any valid run can be picked up and dragged, even if nothing currently accepts it -
-    // it'll just snap back on drop. Refusing to even start the drag felt like nothing
-    // happened at all, which is worse than letting the player try and see it bounce back.
-    if (isPickupStart(gameState, pending.column, pending.cardIndex)) {
-      // Pressed directly on a movable card - the classic, simple feel: any sufficiently far
-      // move in any direction is a drag, exactly as it always was.
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+    // A peek that has actually opened (didPeek true) needs the stricter sideways-move
+    // check below before it can turn into a drag, same as any other hover-hop - otherwise
+    // scrubbing down a run to look at it would yank the run up on the first small wobble.
+    // Nothing has opened yet - a quick, ordinary flick off a movable card - still drags on
+    // the first sufficiently-far move in any direction, exactly as it always has.
+    const canMove = !pending.didPeek && isPickupStart(gameState, pending.column, pending.cardIndex);
+    const intent = gestureIntent(dx, dy, pending.pointerType, canMove, pending.didPeek);
+    if (intent === 'tap' || intent === 'peek') return;
+    clearTimeout(pending.hold);
+    if (intent === 'drag') {
       beginDrag(pending, pending.column, pending.cardIndex, event);
-    } else if (
-      hoveredCardEl
-      && hoveredColumn !== null
-      && isPickupStart(gameState, hoveredColumn, hoveredCardIndex)
-      && Math.abs(event.clientX - pending.hoverOriginX) >= DRAG_THRESHOLD_PX
-      && Math.abs(event.clientX - pending.hoverOriginX) >= Math.abs(event.clientY - pending.hoverOriginY)
-    ) {
-      // Started on a card that couldn't be picked up at all - the only way this becomes a
-      // real drag is by sliding onto a DIFFERENT, genuinely movable card nearby (continuing
-      // the peek-hop) and then moving clearly sideways FROM THERE, which reads as "actually,
-      // drag THIS one" rather than "just scrubbing down the pile to look at things".
-      beginDrag(pending, hoveredColumn, hoveredCardIndex, event);
-    } else {
+      pending.ghost.style.left = (event.clientX - pending.grabOffsetX) + 'px';
+      pending.ghost.style.top = (event.clientY - pending.grabOffsetY) + 'px';
       return;
     }
+    pending.browsing = true;
+    // Only the column the press started in ever gets peeked or picked up for the rest of
+    // this gesture - a pointer position outside it (even briefly, mid-flick, or jumping
+    // straight to a far-off drop target in one event) is ignored entirely rather than
+    // letting elementFromPoint hand the gesture a card in a neighboring column.
+    const pressedColumnEl = boardEl.children[pending.column];
+    const hoveredRaw = document.elementFromPoint(event.clientX, event.clientY)?.closest('.card');
+    const hovered = hoveredRaw && hoveredRaw.closest('.column') === pressedColumnEl ? hoveredRaw : null;
+    // Resets the "how far has the pointer moved horizontally" reference every time what's
+    // actually under it changes - a held-down press can slide across several cards in this
+    // same column, each taking its turn being peeked, without that continuing to count
+    // against the next one's own horizontal-move check below. A hover result outside the
+    // column leaves the last in-column target (initially the pressed card itself) in place.
+    if (hovered && hovered !== pending.hoveredEl) {
+      pending.hoveredEl = hovered;
+      pending.hoverOriginX = event.clientX;
+      pending.hoverOriginY = event.clientY;
+      pending.hoveredCardIndex = Number(hovered.dataset.cardIndex);
+      if (isPeekableCard(hovered, pending.column, pending.hoveredCardIndex)) {
+        setPeekingElement(hovered, pending.column, pending.hoveredCardIndex);
+        pending.didPeek = true;
+      } else {
+        clearPeek();
+      }
+    }
+    const hdx = event.clientX - pending.hoverOriginX;
+    const hdy = event.clientY - pending.hoverOriginY;
+    // The only way this becomes a real drag is a clearly sideways move (horizontal
+    // dominant over vertical) off of whichever card in this column is currently hovered,
+    // which reads as "actually, drag THIS one" rather than "just scrubbing down the pile
+    // to look at things" - same threshold as a direct press, just measured from here.
+    if (!isPickupStart(gameState, pending.column, pending.hoveredCardIndex) ||
+        Math.abs(hdx) < dragSlop(pending.pointerType) || Math.abs(hdx) < Math.abs(hdy)) {
+      return;
+    }
+    clearPeek();
+    beginDrag(pending, pending.column, pending.hoveredCardIndex, event);
   }
-
-  pending.ghost.style.left = `${event.clientX - pending.grabOffsetX}px`;
-  pending.ghost.style.top = `${event.clientY - pending.grabOffsetY}px`;
+  pending.ghost.style.left = (event.clientX - pending.grabOffsetX) + 'px';
+  pending.ghost.style.top = (event.clientY - pending.grabOffsetY) + 'px';
 }
 
-// Shared by both ways a pointer gesture can end (a normal up, or the browser cancelling it
-// outright) - releasing capture is wrapped defensively since a cancelled pointer may already
-// be invalid by the time this runs.
 function detachPointerListeners(pending) {
+  clearTimeout(pending.hold);
+  pending.captureEl.removeEventListener('lostpointercapture', onBoardPointerCancel);
   try {
     pending.captureEl.releasePointerCapture(pending.pointerId);
   } catch {
@@ -2094,7 +2188,8 @@ function detachPointerListeners(pending) {
 
 function onBoardPointerUp(event) {
   const pending = pendingPointer;
-  if (!pending) return;
+  if (!pending || event.pointerId !== pending.pointerId) return;
+  onBoardPointerMove(event);
   detachPointerListeners(pending);
   pendingPointer = null;
 
@@ -2102,7 +2197,8 @@ function onBoardPointerUp(event) {
     const candidateMoves = legalMoves(gameState).filter(
       (m) => m.type === 'move' && m.from === pending.column && m.cardIndex === pending.cardIndex
     );
-    const toColumn = resolveDropColumn(pending.ghost, pending.column, candidateMoves.map((m) => m.to));
+    const rects = Array.from(boardEl.children, el => el.getBoundingClientRect());
+    const toColumn = dropTarget(event.clientX, event.clientY, rects, candidateMoves.map(m => m.to), pending.column);
     const move = toColumn !== null ? candidateMoves.find((m) => m.to === toColumn) : undefined;
     if (move) {
       pending.ghost.remove();
@@ -2113,10 +2209,10 @@ function onBoardPointerUp(event) {
     return;
   }
 
-  // Let a peek in progress (if any) linger a moment rather than vanish the instant the
-  // finger lifts - even a quick tap should give a real chance to read the card.
-  schedulePeekDismiss();
-  // No real drag happened (pointer never crossed the threshold) - treat it as a plain tap.
+  if (pending.didPeek || pending.browsing) {
+    schedulePeekDismiss();
+    return;
+  }
   handleCardTap(pending.column, pending.cardIndex);
 }
 
@@ -2148,24 +2244,32 @@ function animateGhostReturn(pending) {
   ghost.style.left = `${pending.originLeft}px`;
   ghost.style.top = `${pending.originTop}px`;
   ghost.addEventListener('transitionend', cleanup, { once: true });
+  setTimeout(cleanup, 250);
 }
 
-function onBoardPointerCancel() {
+function onBoardPointerCancel(event) {
   const pending = pendingPointer;
-  if (!pending) return;
-  detachPointerListeners(pending);
-  if (pending.ghost) pending.ghost.remove();
+  if (!pending || (event?.pointerId != null && event.pointerId !== pending.pointerId)) return;
   pendingPointer = null;
-  schedulePeekDismiss();
-  render(); // restores visibility on any cards hidden mid-drag
+  detachPointerListeners(pending);
+  pending.ghost?.remove();
+  pending.hiddenEls.forEach(el => { el.style.visibility = ''; });
+  clearPeek();
 }
+window.addEventListener('blur', () => { onBoardPointerCancel(); clearPeek(); pauseSolutionReplay(); });
+boardEl.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---- Settings panel + hotkeys ----
 
 function openSettings() {
+  pauseSolutionReplay();
+  cancelHintSequence();
+  onBoardPointerCancel();
+  if (solving || startingGame) return;
   settingsPanelEl.hidden = false;
   settingsBackdropEl.hidden = false;
   settingsButton.setAttribute('aria-expanded', 'true');
+  suitCountSelect.focus({preventScroll:true});
   // Cheap to recheck all three, and this is the one place a player actually looks for any
   // of them - refreshUpdateStatus in particular is what hides a stale "update available"
   // row rather than leaving it sitting there forever once first shown.
@@ -2189,11 +2293,15 @@ function closeSettings() {
   settingsPanelEl.hidden = true;
   settingsBackdropEl.hidden = true;
   settingsButton.setAttribute('aria-expanded', 'false');
+  settingsButton.focus({preventScroll:true});
   stopListeningForHotkey();
 }
 
 function stopListeningForHotkey() {
-  if (listeningForHotkeyAction) HOTKEY_BUTTONS[listeningForHotkeyAction].classList.remove('listening');
+  if (listeningForHotkeyAction) {
+    HOTKEY_BUTTONS[listeningForHotkeyAction].classList.remove('listening');
+    HOTKEY_BUTTONS[listeningForHotkeyAction].textContent = hotkeys[listeningForHotkeyAction].toUpperCase();
+  }
   listeningForHotkeyAction = null;
 }
 
@@ -2205,9 +2313,40 @@ function startListeningForHotkey(action) {
 }
 
 function onGlobalKeyDown(event) {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+      event.key.toLowerCase() === 'z' && settingsPanelEl.hidden && confirmDialogEl.hidden && solutionReplayState === 'idle') {
+    event.preventDefault();
+    undo();
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (listeningForHotkeyAction) stopListeningForHotkey();
+    else if (!confirmDialogEl.hidden) confirmCancelButton.click();
+    else if (!installInfoDialogEl.hidden) closeInstallInfo();
+    else if (!settingsPanelEl.hidden) closeSettings();
+    else { pauseSolutionReplay(); cancelHintSequence(); onBoardPointerCancel(); }
+    return;
+  }
+  if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+  const modal = [confirmDialogEl, installInfoDialogEl, settingsPanelEl].find(el => !el.hidden);
+  if (modal && event.key === 'Tab') {
+    const controls = Array.from(modal.querySelectorAll('button, input, select')).filter(el => !el.disabled && el.getClientRects().length);
+    const first = controls[0], last = controls[controls.length-1];
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+    return;
+  }
   if (listeningForHotkeyAction) {
     event.preventDefault();
+    if (event.key.length !== 1) return;
     const action = listeningForHotkeyAction;
+    const other = action === 'undo' ? 'hint' : 'undo';
+    if (hotkeys[other] === event.key.toLowerCase()) {
+      hotkeys[other] = hotkeys[action];
+      HOTKEY_BUTTONS[other].textContent = hotkeys[other].toUpperCase();
+    }
     hotkeys[action] = event.key.toLowerCase();
     HOTKEY_BUTTONS[action].textContent = hotkeys[action].toUpperCase();
     HOTKEY_BUTTONS[action].classList.remove('listening');
@@ -2215,7 +2354,17 @@ function onGlobalKeyDown(event) {
     return;
   }
   // Ignore hotkeys while any other control might legitimately want the keystroke.
-  if (event.target.closest('select, input, button')) return;
+  if (modal || event.repeat || event.target.closest?.('select, input, button')) return;
+  const card = event.target.closest?.('.card');
+  // Enter can't be rebound (its event.key is "Enter", never length 1, so the listening
+  // branch above always rejects it) and always moves a card. Space normally does too, but
+  // a player can rebind it to Undo or Hint - in that case it means the hotkey instead, and
+  // Enter alone still moves the card.
+  if (card && (event.key === 'Enter' || event.key === ' ') && !Object.values(hotkeys).includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    handleCardTap(Number(card.dataset.column), Number(card.dataset.cardIndex));
+    return;
+  }
   const key = event.key.toLowerCase();
   for (const action in HOTKEY_ACTIONS) {
     if (hotkeys[action] === key) {
@@ -2227,8 +2376,10 @@ function onGlobalKeyDown(event) {
 }
 
 // ---- Appearance: face deck, card back, and background - fully independent choices (any
-// face deck with any back with any background), with no combined light/dark "theme" shortcut
-// to set all three at once.
+// face deck with any back with any background). There used to also be a light/dark "theme"
+// shortcut that re-pointed all three at a matching preset in one click, but with enough real
+// options in each of the three lists now, picking them directly needs no shortcut - removed
+// rather than kept as a fourth, now-redundant way to set the same three things.
 
 function populateAppearanceSelects() {
   for (const deck of FACE_DECKS) {
@@ -2251,11 +2402,13 @@ function populateAppearanceSelects() {
   backSelect.appendChild(randomOption);
   backgroundSelect.value = appearance.background;
   faceDeckSelect.value = appearance.faceDeck;
+  fourColorCheckbox.checked = appearance.fourColor;
   backSelect.value = appearance.back;
   handednessSelect.value = appearance.handedness;
   portraitSingleRowCheckbox.checked = appearance.portraitSingleRow;
   reducedMotionCheckbox.checked = appearance.reducedMotion;
   showTimerCheckbox.checked = appearance.showTimer;
+  dimInvalidCardsCheckbox.checked = appearance.dimInvalidCards;
 }
 
 // Syncs every appearance choice that's expressed as a root data-attribute (rather than
@@ -2265,6 +2418,7 @@ function applyRootAttributes() {
   document.documentElement.dataset.background = appearance.background;
   document.documentElement.dataset.handedness = appearance.handedness;
   document.documentElement.dataset.portraitLayout = appearance.portraitSingleRow ? 'single' : 'split';
+  document.documentElement.dataset.dimInvalid = appearance.dimInvalidCards ? 'on' : 'off';
   timerTextEl.hidden = !appearance.showTimer;
 }
 
@@ -2274,8 +2428,17 @@ function onBackgroundChange() {
 }
 
 function onFaceDeckChange() {
-  appearance = { ...appearance, faceDeck: faceDeckSelect.value };
+  appearance = { ...appearance, faceDeck: faceDeckSelect.value, fourColor: fourColorCheckbox.checked };
   render();
+}
+
+// Four colors only changes anything with all four suits in play - clubs/diamonds don't
+// appear at 1 or 2 suits, so the option is hidden rather than offered as a no-op. Still
+// shown for a currently-active 4-suit game even after the selector's been changed in
+// preparation for a different next game - otherwise there'd be no way to toggle it for
+// the game actually on screen.
+function updateFourColorVisibility() {
+  fourColorRow.hidden = suitCountSelect.value !== '4' && gameState?.rules.suitCount !== 4;
 }
 
 function onBackChange() {
@@ -2298,6 +2461,11 @@ function onReducedMotionChange() {
   appearance = { ...appearance, reducedMotion: reducedMotionCheckbox.checked };
 }
 
+function onDimInvalidCardsChange() {
+  appearance = { ...appearance, dimInvalidCards: dimInvalidCardsCheckbox.checked };
+  applyRootAttributes();
+}
+
 // Only controls whether the timer is DISPLAYED - the elapsed count itself (see
 // maybeStartTimerTick below) keeps running regardless, so turning this on mid-game shows an
 // already-accurate total rather than starting over from 0:00.
@@ -2314,11 +2482,13 @@ function onShowTimerChange() {
 function openInstallInfo() {
   installInfoDialogEl.hidden = false;
   installInfoBackdropEl.hidden = false;
+  installInfoCloseButton.focus();
 }
 
 function closeInstallInfo() {
   installInfoDialogEl.hidden = true;
   installInfoBackdropEl.hidden = true;
+  installButton.focus();
 }
 
 // True once already running as the installed app itself - standalone display mode (set by
@@ -2397,7 +2567,8 @@ async function checkOfflineReady() {
     if (!version) return false;
     const cache = await caches.open(`spider-precache-${version}`);
     const keys = await cache.keys();
-    return window.PRECACHE_URLS ? keys.length >= window.PRECACHE_URLS.length : keys.length > 0;
+    const cached = new Set(keys.map(key => key.url));
+    return window.PRECACHE_URLS?.every(url => cached.has(new URL(url, document.baseURI).href)) ?? false;
   } catch {
     return false;
   }
@@ -2430,7 +2601,10 @@ async function refreshOfflineStatus() {
         return;
       }
       offlineStatusText.textContent = 'Preparing for offline play… (stay online a moment longer)';
-      if (Date.now() > deadline) return;
+      if (Date.now() > deadline) {
+      offlineStatusText.textContent = 'Offline copy not ready. Check for updates when connected.';
+      return;
+    }
       await new Promise((resolve) => setTimeout(resolve, OFFLINE_READY_RETRY_MS));
     }
   } finally {
@@ -2571,11 +2745,17 @@ async function onCheckForUpdatesClick() {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
-  navigator.serviceWorker.addEventListener('controllerchange', reloadForUpdate);
+  // Initial installation claims the page, but shouldn't reload a game
+  // in progress. Reload only for an explicit update or a replaced worker.
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController || updateNowButton.disabled) reloadForUpdate();
+    hadController = true;
+  });
 
   window.addEventListener('load', async () => {
     try {
-      const registration = await navigator.serviceWorker.register('./service-worker.js');
+      const registration = await navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' });
       swRegistration = registration;
       refreshUpdateStatus(); // catches a worker that was already waiting (e.g. a second tab)
       registration.addEventListener('updatefound', () => {
@@ -2611,8 +2791,7 @@ function registerServiceWorker() {
 
 boardEl.addEventListener('pointerdown', onBoardPointerDown);
 stockRowEl.addEventListener('click', handleStockTap);
-document.getElementById('newGameButton').addEventListener('click', startNewGame);
-document.getElementById('restartButton').addEventListener('click', restartGame);
+newGameButton.addEventListener('click', () => openGameChoices());
 undoButton.addEventListener('click', undo);
 solutionBackButton.addEventListener('click', stepSolutionBackward);
 solutionPlayPauseButton.addEventListener('click', toggleSolutionPlayPause);
@@ -2624,8 +2803,10 @@ settingsBackdropEl.addEventListener('click', createArmedAction(() => flashArmPul
 undoHotkeyButton.addEventListener('click', () => startListeningForHotkey('undo'));
 hintHotkeyButton.addEventListener('click', () => startListeningForHotkey('hint'));
 window.addEventListener('keydown', onGlobalKeyDown);
+suitCountSelect.addEventListener('change', updateFourColorVisibility);
 backgroundSelect.addEventListener('change', onBackgroundChange);
 faceDeckSelect.addEventListener('change', onFaceDeckChange);
+fourColorCheckbox.addEventListener('change', onFaceDeckChange);
 backSelect.addEventListener('change', onBackChange);
 handednessSelect.addEventListener('change', onHandednessChange);
 allowEmptyDealCheckbox.addEventListener('change', onAllowEmptyDealChange);
@@ -2635,6 +2816,7 @@ difficultyDecreaseButton.addEventListener('click', () => nudgeDifficultySlider(-
 difficultyIncreaseButton.addEventListener('click', () => nudgeDifficultySlider(1));
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
+dimInvalidCardsCheckbox.addEventListener('change', onDimInvalidCardsChange);
 showTimerCheckbox.addEventListener('change', onShowTimerChange);
 saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
 installButton.addEventListener('click', onInstallButtonClick);
@@ -2647,13 +2829,17 @@ checkForUpdatesButton.addEventListener('click', onCheckForUpdatesClick);
 // (not a full re-render) when it changes, e.g. rotating a phone or resizing a window.
 let resizeFrameHandle = null;
 function recomputeOverlapSoon() {
-  if (resizeFrameHandle !== null) return;
+  if (resizeFrameHandle !== null || !gameState) return;
+  settleArrivals();
+  onBoardPointerCancel();
+  clearPeek();
   resizeFrameHandle = requestAnimationFrame(() => {
     resizeFrameHandle = null;
     applyDynamicOverlap(Array.from(boardEl.children));
   });
 }
 window.addEventListener('resize', recomputeOverlapSoon);
+window.visualViewport?.addEventListener('resize', recomputeOverlapSoon);
 // Some mobile browsers report the OLD orientation's innerWidth/innerHeight for a brief
 // moment right when "orientationchange" fires, before "resize" catches up - a short delay
 // here is a defensive belt-and-suspenders on top of the resize listener above.
@@ -2663,82 +2849,18 @@ const savedDefaults = loadSavedDefaults();
 if (savedDefaults) applySavedDefaults(savedDefaults);
 else updateDifficultySliderFill(); // applySavedDefaults does this itself when there's something to load
 populateAppearanceSelects();
+updateFourColorVisibility();
 applyRootAttributes();
-// Syncs the manager's own on/off flag with whatever difficultyEnabled just came out of
-// applySavedDefaults (or the hardcoded default, on a fresh install) - otherwise a saved
-// "on" from a previous session would leave the manager thinking it's off until the player
-// next touches the checkbox.
-setDifficultyMode(difficultyEnabled);
-// Seeds the difficulty pools from the bundled starter catalog on a brand-new install - the
-// one-time baseline everything else measures "has this been used up" against. Doesn't
-// search for anything itself; see solvableDealManager.js's own demand-driven replenishment.
+// Load the bundled catalog once. No background search until a rated deal is used.
 initializeDifficultyPools();
 
-// ---- Temporary debug scenarios (?debugScenario=<name> in the URL) - hand-crafted boards for
-// reproducing a specific reported interaction without hunting for it in a real shuffled deal.
-// Throwaway dev aid, not a real feature - fine to delete once no longer needed. ----
-function buildDebugScenario(name) {
-  if (name !== 'offsuit') return null;
-  const card = (id, rank, suit) => ({ id, rank, suit, faceUp: true });
-  // Column 0: pick up the 10 of hearts. Column 1: the empty "gap" sitting geometrically
-  // between the source and the off-suit landing spot - exactly the layout reported to cause
-  // a misclassified micro-drag to land in the gap instead of on the jack of diamonds.
-  // Column 2: off-suit landing (jack of diamonds). Column 3: same-suit landing (jack of
-  // hearts), included too so the same-suit > off-suit > empty tiering can all be compared.
-  const columns = [
-    [card(0, 10, 'hearts')],
-    [],
-    [card(1, 11, 'diamonds')],
-    [card(2, 11, 'hearts')],
-    [card(3, 5, 'spades')],
-    [card(4, 7, 'clubs')],
-    [card(5, 3, 'diamonds')],
-    [card(6, 9, 'spades')],
-    [card(7, 6, 'clubs')],
-    [card(8, 4, 'hearts')],
-  ];
-  return {
-    version: GAME_STATE_VERSION,
-    seed: 'debug-offsuit-vs-empty',
-    rules: { suitCount: 4, allowDealOnEmptyColumn: true },
-    columns,
-    stock: [],
-    completedRuns: [],
-  };
-}
-
-const debugScenarioName = new URLSearchParams(location.search).get('debugScenario');
-const debugScenario = buildDebugScenario(debugScenarioName);
-if (debugScenarioName === 'showSolution') {
-  // Drops straight into the Show Solution transport using a real, already-verified 4-suit
-  // certificate from the bundled starter catalog (assets/starterDifficultyDeals.json) -
-  // lets this UI be tested without first reaching a genuinely stuck game. Fetched rather
-  // than embedded inline so this dev aid doesn't bloat main.js with ~146 moves of JSON, and
-  // stays correct automatically if the catalog is ever regenerated.
-  fetch('assets/starterDifficultyDeals.json').then((r) => r.json()).then((catalog) => {
-    const entry = catalog.verified['4'][0];
-    gameState = entry.certificate.initialState;
-    history = [];
-    elapsedSeconds = 0;
-    knownSolution = { winningPath: entry.certificate.moves };
-    playKnownSolution();
-  });
-} else if (debugScenario) {
-  gameState = debugScenario;
-  history = [];
-  elapsedSeconds = 0;
-  render();
+setDifficultyMode(difficultyEnabled);
+const savedSession = loadSavedGameSession();
+if (savedSession) {
+  ({ gameState, history, elapsedSeconds, knownSolution, difficultyGame } = savedSession);
+  if (Number.isInteger(savedSession.replayIndex)) playKnownSolution(savedSession.replayIndex);
+  else render();
 } else {
-  const savedSession = loadSavedGameSession();
-  if (savedSession) {
-    // Resume exactly where play left off - no fresh deal, no animation, undo stack intact.
-    gameState = savedSession.gameState;
-    history = savedSession.history;
-    elapsedSeconds = Number(savedSession.elapsedSeconds) || 0; // already resolved against the saved clock's own seed check - see loadSavedGameSession
-    knownSolution = savedSession.knownSolution ?? null; // same - absent in sessions saved before this feature existed
-    render();
-  } else {
-    startNewGame();
-  }
+  startNewGame();
 }
 registerServiceWorker();

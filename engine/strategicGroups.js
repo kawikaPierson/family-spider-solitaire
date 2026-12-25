@@ -9,29 +9,12 @@
 // list via dynamic programming, rather than a greedy left-to-right scan.
 //
 // Purely a presentation/analysis layer - never reorders, adds, or removes a certificate move.
-// There is no actual solver-side metadata to prefer here: complexityScreen.js's
-// measureSolution detects similar rotation/uncover-join patterns, but only turns them into
-// aggregate counts for scoring, and strategySearch.js's own macro moves (rotate/uncover-join/
-// prepare-deal) are deliberately NOT saved into the certificate (see makeCertificate's "Save
-// actual moves only, not macros"). So this is 100% retrospective analysis of the replayed
-// board states, same category of work as measureSolution's own pattern detection, extended
-// with a richer taxonomy and optimal (not greedy) segmentation.
-import { runStart } from './strategySearch.js';
-
+// Replay checks evidence independently of the optional search trace. Older
+// certificates, or the UI's {initialState,moves} object, still work.
+import { runStart, STRATEGIC_IDEAS } from './strategySearch.js';
+export { STRATEGIC_IDEAS };
 const idx = (m) => m.start ?? m.cardIndex;
-
-export const CAPTIONS = {
-  build: 'Build Runs',
-  reveal: 'Reveal Cards',
-  unblock: 'Unblock Cards',
-  free: 'Free Column',
-  space: 'Use Space',
-  reorganize: 'Reorganize Runs',
-  untangle: 'Untangle Suits',
-  complete: 'Complete Run',
-  prepareDeal: 'Prepare Deal',
-  deal: 'Deal Cards',
-};
+export const CAPTIONS = Object.fromEntries(Object.entries(STRATEGIC_IDEAS).map(([k,v])=>[k,v.caption]));
 
 // How far a preparatory/temporary move is allowed to look ahead for its payoff (the uncover-
 // then-use move, or the retrieval of a parked run) before giving up and falling back to a
@@ -46,6 +29,14 @@ const sameIdSet = (a, b) => a.length === b.length && a.slice().sort((x, y) => x 
 // applyMove already performs every one of these effects atomically.
 function buildFacts(engine, certificate) {
   const facts = [];
+  const trace=new Map();
+  for(const t of Array.isArray(certificate.strategyTrace)?certificate.strategyTrace:[]){
+    if(!t||typeof t!=='object')continue;
+    if(!Number.isInteger(t.startIndex)||!Number.isInteger(t.endIndex)||t.startIndex<0||
+      t.endIndex<t.startIndex||t.endIndex>=certificate.moves.length||
+      !Object.hasOwn(STRATEGIC_IDEAS,t.strategyType))continue;
+    for(let i=t.startIndex;i<=t.endIndex;i++)trace.set(i,t.strategyType);
+  }
   let state = JSON.parse(JSON.stringify(certificate.initialState));
   for (let i = 0; i < certificate.moves.length; i++) {
     const move = certificate.moves[i];
@@ -69,6 +60,10 @@ function buildFacts(engine, certificate) {
     const kind = destEmptyBefore ? 'empty' : (to.at(-1).suit === from[cardIndex].suit ? 'suited' : 'mixed');
     const completeRun = cardIndex === runStart(from);
     const wholeColumn = cardIndex === 0; // the ENTIRE source column moves, leaving it empty
+    const suitedLength=kind==='suited'?to.length-runStart(to)+from.length-cardIndex:0;
+    const savedSpot=wholeColumn&&!destEmptyBefore&&
+      !state.columns.some((a,j)=>j!==move.from&&j!==move.to&&a.length&&a.at(-1).rank===to.at(-1).rank)&&
+      state.columns.some((a,j)=>j!==move.from&&j!==move.to&&a.length&&a[runStart(a)].rank+1===to.at(-1).rank&&a.at(-1).suit===to.at(-1).suit);
     const base = cardIndex > 0 ? from[cardIndex - 1] : null;
     const nextState = engine.apply(state, move);
     facts.push({
@@ -78,6 +73,14 @@ function buildFacts(engine, certificate) {
       to: move.to,
       kind,
       completeRun,
+      goal:trace.get(i),
+      savedSpot,
+      splitImproved:!completeRun&&suitedLength>from.length-runStart(from),
+      suitedLength,
+      destinationSuit:from[cardIndex].suit,
+      emptyGain:nextState.columns.filter(a=>!a.length).length-emptyColumnsBefore,
+      sourceCleared:!nextState.columns[move.from].length,
+      destCleared:!nextState.columns[move.to].length,
       wholeColumn,
       destEmptyBefore,
       emptyColumnsBefore,
@@ -146,13 +149,16 @@ function candidatesAt(facts, chunkStart, chunkEnd, l) {
   // Excluded when the move is itself a clean suited continuation - freeing the source column
   // is then just a side effect of an ordinary Build Runs move, not the notable thing about
   // it (and would otherwise outscore merging several such moves into one Build Runs group).
+  if(f.splitImproved)out.push({len:1,value:35,...STRATEGIC_IDEAS.splitRun});
+  if(f.savedSpot)out.push({len:1,value:24,...STRATEGIC_IDEAS.saveSpot});
+  if(f.goal==='free'&&f.emptyGain>0)out.push({len:1,value:17,...STRATEGIC_IDEAS.free});
   if (f.wholeColumn && f.kind !== 'suited') out.push({ len: 1, value: 14, caption: CAPTIONS.free, strategyType: 'free' });
 
-  if (f.kind === 'suited' && f.completeRun) {
+  if (f.kind === 'suited' && f.completeRun && !(f.goal==='free'&&f.emptyGain>0)) {
     let len = 1;
     while (len < LOOKAHEAD && l + len < n) {
       const nf = facts[chunkStart + l + len];
-      if (nf.type === 'move' && nf.kind === 'suited' && nf.completeRun) len++;
+      if (nf.type === 'move' && nf.kind === 'suited' && nf.completeRun && !(nf.goal==='free'&&nf.emptyGain>0)) len++;
       else break;
     }
     if (len >= 2) out.push({ len, value: 10 + 6 * len, caption: CAPTIONS.build, strategyType: 'build' });
@@ -197,6 +203,10 @@ function candidatesAt(facts, chunkStart, chunkEnd, l) {
       const jf = facts[chunkStart + lj];
       if (jf.type === 'move' && jf.from === f.to && sameIdSet(jf.cardIds, f.cardIds)) {
         const len = lj - l + 1;
+        if(f.kind==='empty'&&jf.sourceCleared&&jf.kind==='suited'&&
+          facts.slice(g+1,g+len-1).some(x=>x.kind==='suited'&&(x.from===f.from||x.to===f.from))){
+          out.push({len,value:65+6*len,...STRATEGIC_IDEAS.borrowSpace});
+        }
         let untangle = false;
         if (f.kind === 'mixed') {
           for (let lm = l + 1; lm < lj; lm++) {
@@ -301,13 +311,30 @@ export function groupSolution(engine, certificate) {
   // how the completion happened.
   groups = applyCompleteRunOverride(groups, facts);
   for (const group of groups) {
+    const first=facts[group.startIndex],last=facts[group.endIndex];
+    // A prediction about reopening space only becomes a replay label after
+    // the same column really cleared again, before the following stock deal.
+    if(group.strategyType==='prepareDeal'){
+      for(let j=group.endIndex+2;j<facts.length&&facts[j].type!=='deal';j++){
+        const f=facts[j];
+        if((f.from===first.to&&f.sourceCleared)||(f.to===first.to&&f.destCleared)){
+          Object.assign(group,STRATEGIC_IDEAS.reopenSpace);break;
+        }
+      }
+    }
+    if(group.strategyType==='complete'&&group.endIndex>group.startIndex&&last.kind==='suited'&&
+      facts.slice(group.startIndex,group.endIndex+1).every(f=>f.kind==='suited'&&f.destinationSuit===last.destinationSuit)){
+      Object.assign(group,STRATEGIC_IDEAS.finishSuit);
+    }
+    group.prompt=STRATEGIC_IDEAS[group.strategyType].prompt;
     group.cardsRevealed = 0;
     group.columnsFreed = 0;
     group.runsCompleted = 0;
     for (let i = group.startIndex; i <= group.endIndex; i++) {
       const f = facts[i];
       if (f.revealedCard) group.cardsRevealed++;
-      if (f.wholeColumn) group.columnsFreed++;
+      if (f.sourceCleared) group.columnsFreed++;
+      if (f.destCleared) group.columnsFreed++;
       if (f.runCompleted) group.runsCompleted++;
     }
   }
@@ -317,4 +344,16 @@ export function groupSolution(engine, certificate) {
 // Which group (by array index into `groups`) a given move index falls in.
 export function sectionIndexForMove(groups, moveIndex) {
   return groups.findIndex((g) => moveIndex >= g.startIndex && moveIndex <= g.endIndex);
+}
+
+// List the ideas in first-appearance order, with a link to every example.
+// No second replay needed when the UI already has the groups.
+export function listSolutionIdeas(groups){
+  const list=new Map();
+  for(const group of groups){
+    const id=group.strategyType;
+    if(!list.has(id))list.set(id,{...STRATEGIC_IDEAS[id],examples:[]});
+    list.get(id).examples.push({startIndex:group.startIndex,endIndex:group.endIndex});
+  }
+  return [...list.values()];
 }

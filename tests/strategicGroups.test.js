@@ -189,13 +189,15 @@ test('structural invariants hold against a real generated certificate', () => {
       for (const m of certificate.moves) state = applyMove(state, m);
       assert.ok(isWon(state));
 
-      // Every run-completing move is recognized as Complete Run.
+      // Every run-completing move is recognized as Complete Run, or the more specific
+      // Finish a Suit when the whole completing join also only used that one suit.
       let replay = JSON.parse(JSON.stringify(certificate.initialState));
       for (let i = 0; i < certificate.moves.length; i++) {
         const before = replay.completedRuns.length;
         replay = applyMove(replay, certificate.moves[i]);
         if (replay.completedRuns.length > before) {
-          assert.equal(groups[sectionIndexForMove(groups, i)].caption, CAPTIONS.complete, `move ${i} completes a run`);
+          const caption = groups[sectionIndexForMove(groups, i)].caption;
+          assert.ok([CAPTIONS.complete, CAPTIONS.finishSuit].includes(caption), `move ${i} completes a run, got "${caption}"`);
         }
       }
     }
