@@ -2717,6 +2717,16 @@ async function onCheckForUpdatesClick() {
     }, MANUAL_UPDATE_UP_TO_DATE_MS);
   };
 
+  // A worker that already finished installing (found by an earlier background check, or one
+  // that completed in the moment between the update() call above and here) moves to .waiting,
+  // not .installing - checking only .installing would miss it and wrongly report "up to date"
+  // on an update that's actually already sitting there ready to go.
+  if (swRegistration.waiting) {
+    checkForUpdatesButton.disabled = false;
+    showUpdateAvailable(swRegistration.waiting);
+    return;
+  }
+
   const installing = swRegistration.installing;
   if (!installing) {
     // Nothing started installing - genuinely nothing new to report, but still worth a short
@@ -2727,9 +2737,13 @@ async function onCheckForUpdatesClick() {
   // update() found a new worker and it's now installing (fetching/caching every asset) -
   // that can genuinely take longer than a couple of seconds on a real network, so wait for
   // it to actually finish (or fail) rather than declaring "up to date" on a fixed timer that
-  // can fire while the install is still quietly in progress. 'installed' here is also exactly
-  // what the updatefound/statechange listener in registerServiceWorker reacts to by calling
-  // showUpdateAvailable - by the time this fires, that's already hidden the button.
+  // can fire while the install is still quietly in progress - including one that was ALREADY
+  // underway (from an earlier background check) before this click even happened, so the
+  // player isn't told "up to date" while a download is actively running. 'installed' here is
+  // also exactly what the updatefound/statechange listener in registerServiceWorker reacts to
+  // by calling showUpdateAvailable - by the time this fires, that's already hidden the button,
+  // and reportUpToDate below notices (checkForUpdatesButton.hidden) and stays quiet.
+  checkForUpdatesButton.textContent = 'Downloading…';
   let settled = false;
   const finishOnce = () => {
     if (settled) return;

@@ -1,4 +1,4 @@
-self.PRECACHE_VERSION = "afc779a449878024";
+self.PRECACHE_VERSION = "20ef9867a392f0ce";
 self.PRECACHE_URLS = [
   "./",
   "./sw-precache-manifest.js",
