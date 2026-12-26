@@ -6,9 +6,6 @@
 :root {
   --brass: #c9a35a;
   --ivory: #f2ead9;
-  /* The "hard" end of the difficulty slider's gradient - a fixed point on a difficulty
-     scale, not a piece of the app's own chrome, so it doesn't follow brass/ivory above. */
-  --difficulty-hard: #260638;
 }
 
 :root,
@@ -123,12 +120,14 @@ html, body {
    directly below them on the left (where a thumb already is, reaching for New Game above
    it) and the completed-run tally mirrored to the right on that same second row - rather
    than three equal flex thirds on one line, which is what let the stock pile drift into a
-   corner on a narrow phone instead of sitting somewhere predictable. */
+   corner on a narrow phone instead of sitting somewhere predictable. The row-gap itself
+   still has to be wide enough that a thumb reaching for Deal doesn't clip the Game button
+   sitting directly above it - the two are stacked in the same column, not just nearby. */
 @media (orientation: portrait) {
   #topBar {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    row-gap: 0.3rem;
+    row-gap: clamp(10px, 2.5vh, 20px);
   }
   .topBarLeft { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
   .topBarCenter { grid-column: 1; justify-content: flex-start; }
@@ -225,10 +224,9 @@ html, body {
    nothing to its left - but renderStock() fans each remaining-deal layer out LEFTWARD from
    the stock's own box (a negative translateX in main.js), so with no margin here they ran
    straight off the edge of the screen, clipping 1-2 of the deeper layers. Shifting the whole
-   thing right, into the space that was sitting unused on its right, gives the fan room. */
-@media (orientation: portrait) {
-  #stockRow { margin-left: clamp(57px, min(10.4vw, 16vh), 112px); }
-}
+   thing right, into the space that was sitting unused on its right, gives the fan room. See
+   the actual override further down (same #topBar #stockRow specificity, after the later,
+   unconditional rule that would otherwise win regardless of source order up here). */
 
 /* Stock is deliberately wider and shorter than an actual card's proportions - true card
    proportions read as too tall/skinny at this spot in the top bar. The art inside still
@@ -251,6 +249,20 @@ html, body {
   aspect-ratio: auto;
   width: 100%;
   height: 100%;
+}
+
+/* Touch gets no stock-card shadow at all, not even on the frontmost layer - box-shadow is
+   the touch-only path (the desktop/mouse media query below forces it off there and uses
+   filter instead), so clearing it unconditionally here only ever affects touch. Desktop/mouse
+   still keeps exactly one, on the frontmost layer only (filter, cleared on every OTHER layer
+   just below) - without that, each layer's own shadow landed on top of the next (they sit
+   only a sliver apart - renderStock's translateX fan in main.js) and piled into one smeared,
+   overly dark band under the whole stack. */
+#stock .card .cardBackArt {
+  box-shadow: none;
+}
+#stock .card:not(:last-child) .cardBackArt {
+  filter: none;
 }
 
 #stock.empty {
@@ -306,16 +318,18 @@ html, body {
   align-items: start;
 }
 
-/* Same reasoning as the status bar above: in landscape specifically, the top padding here
-   is the last bit of avoidable space between the top bar and the first row of cards.
-   Landscape is always the cramped ten-in-a-row layout (no split option there, unlike
-   portrait) - column gap and side padding get the same half-of-base squeeze as portrait's
-   single-row mode below, for the same reason: that width belongs to the cards. The safe-area
-   term in the side padding still wins over the squeeze itself on a notched phone in landscape -
-   max(), not a plain value, so the two never fight over which one applies. */
+/* Same reasoning as the status bar above: column gap and side padding get the same
+   half-of-base squeeze as portrait's single-row mode below, since landscape is always the
+   cramped ten-in-a-row layout (no split option there, unlike portrait) and that width
+   belongs to the cards. The top padding is its own case, though - it has to scale with
+   vertical room (vh), not width (vw); tying it to width let a wide-but-tall desktop window
+   collapse it to the same sliver as a short landscape phone, crowding the first row of
+   cards right up against the top bar even with plenty of height to spare. The safe-area
+   term in the side padding still wins over the squeeze itself on a notched phone in
+   landscape - max(), not a plain value, so the two never fight over which one applies. */
 @media (orientation: landscape) {
   #board {
-    padding-top: clamp(0.8px, 0.3vw, 3.2px);
+    padding-top: clamp(6px, 1.5vh, 16px);
     gap: clamp(1px, 0.5vw, 5px);
     padding-left: max(clamp(2px, 0.75vw, 8px), var(--safe-left));
     padding-right: max(clamp(2px, 0.75vw, 8px), var(--safe-right));
@@ -413,6 +427,15 @@ html, body {
   filter: brightness(0.69) saturate(0.7);
 }
 
+/* Keyboard mode's selection cursor (Settings > Controls > Keyboard mode) - the same gold
+   ring cards briefly had for native keyboard focus before that was removed; z-index lifts it
+   above a neighboring/overlapping card the same way .column .card's own z-index:1 does. */
+.card.keyboardSelected {
+  outline: 3px solid #ffef90;
+  outline-offset: 2px;
+  z-index: 2;
+}
+
 /* Portrait is where the gap-squeeze above and the 10% card enlargement push cards closest
    together (near-zero gaps, cards overflowing their own column), so the shadow's blur is
    what ends up bleeding onto a neighboring card - landscape and the two-row split layout
@@ -454,6 +477,16 @@ html, body {
 .column .card {
   transform: scale(1.1);
   z-index: 1;
+}
+
+/* The default center transform-origin above splits that 10% growth evenly above and below
+   each card's own box - harmless for every card but the first in a column, where growing
+   upward bleeds straight past #board's own top padding into the top bar, no matter how much
+   padding is there. Anchoring just the top card's origin at its own top edge sends all of
+   its growth downward instead - onto the second card, which already expects to be partly
+   covered by the one above it, rather than off the top of the board entirely. */
+.column .card:first-child {
+  transform-origin: center top;
 }
 
 /* "Peek": pressing any buried card - movable or not - temporarily opens up real room for it,
@@ -853,7 +886,7 @@ html, body {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  margin: 0.3rem 0.1rem 0.15rem;
+  margin: 0.3rem 0.1rem 0.05rem;
 }
 
 .difficultyLabelEasy { color: var(--brass); }
@@ -861,6 +894,10 @@ html, body {
 
 .difficultySliderControls {
   gap: 0.1rem;
+  /* .settingsRow's own generic top margin (0.4rem) is more air than this particular row
+     needs right under the Easy/Hard labels above it - collapsed to just .difficultyLabels'
+     own small bottom margin instead of stacking both. */
+  margin-top: 0;
 }
 
 .difficultySliderControls input[type='range'] {
@@ -1121,6 +1158,12 @@ body { min-height: 100dvh; }
   margin: 0;
   touch-action: manipulation;
 }
+/* Portrait specifically needs more left inset than the rule above gives every layout - see
+   the comment on the first #topBar #stockRow further up for why. Same specificity as that
+   rule, so it has to come after it here to actually win. */
+@media (orientation: portrait) {
+  #topBar #stockRow { padding-left: clamp(57px, min(10.4vw, 16vh), 112px); }
+}
 #stock .card { pointer-events: none; }
 #stock { width: clamp(55px, min(14vw, 19vh), 115px); }
 #completedRow { gap: 3px; }
@@ -1137,7 +1180,7 @@ body { min-height: 100dvh; }
   -webkit-tap-highlight-color: transparent;
 }
 .column { min-height: 0; }
-.column.vacant { aspect-ratio: 1 / 1.4; box-shadow: inset 0 0 0 1.5px rgba(242,234,217,.38); }
+.column.vacant { aspect-ratio: 1 / 1.4; }
 button:focus-visible, select:focus-visible, input:focus-visible {
   outline: 3px solid #ffef90;
   outline-offset: 2px;
@@ -1417,7 +1460,11 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   #topBar { grid-template-columns: 1fr auto; padding-bottom: 5px; }
   .topBarLeft { grid-column: 1/-1; justify-content: space-between; }
   .topBarLeft button { flex: 1; }
-  #topBar .topBarLeft button { font-size: clamp(12px, 3.3vw, 16px); padding: 0 5px; }
+  /* Smaller than the global #topBar button min-height (42px) - the row-gap above (see the
+     base portrait #topBar rule) already carves out clear vertical space before Deal below;
+     shrinking the pill itself, rather than relying on gap alone, is what keeps that space
+     reading as empty rather than mostly filled by an oversized button. */
+  #topBar .topBarLeft button { font-size: clamp(12px, 3.3vw, 16px); padding: 0 5px; min-height: 34px; }
   .topBarCenter { justify-content: flex-start; }
   .topBarRight { justify-content: flex-end; }
   .completedSlot { width: clamp(16px, 5.3vw, 38px); }

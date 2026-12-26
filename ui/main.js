@@ -32,7 +32,23 @@ let stuckPromptOpen = false; // guards against a second prompt opening while one
 // destinations instead of re-landing on the same "best" one every time. null whenever the
 // last thing that happened wasn't an auto-committed tap move. See handleCardTap.
 let lastAutoMove = null; // { cardId, preMoveState, candidateMoves, moveIndex }
-let hotkeys = { undo: 'u', hint: 'h' };
+// selectUp/selectDown/selectLeft/selectRight/move only do anything while keyboard mode is on
+// (see keyboardModeActive below) - undo/hint work regardless, same as always.
+let hotkeys = { undo: 'u', hint: 'h', selectLeft: 'a', selectRight: 'd', selectUp: 'w', selectDown: 's', move: 'enter' };
+
+// A saved undo/hint binding predates the select/move actions - it could already be sitting
+// on one of their hardcoded defaults (a/d/w/s/enter) purely by coincidence, since those
+// weren't reserved keys when it was chosen. undo/hint keep whatever they were loaded as; the
+// select/move action falls back to its own arrow-key equivalent instead of silently sharing
+// the same key as an unrelated action. Run once, right after loading saved hotkeys.
+function resolveHotkeyConflicts() {
+  const fallbacks = { selectLeft: 'arrowleft', selectRight: 'arrowright', selectUp: 'arrowup', selectDown: 'arrowdown', move: 'enter' };
+  const reserved = new Set([hotkeys.undo, hotkeys.hint]);
+  for (const action of ['selectLeft', 'selectRight', 'selectUp', 'selectDown', 'move']) {
+    if (reserved.has(hotkeys[action])) hotkeys[action] = fallbacks[action];
+    reserved.add(hotkeys[action]);
+  }
+}
 // Whether New Game should draw from the difficulty pools instead of an ordinary random
 // shuffle, and where on the 0-100 easy-hard slider - a deal-SELECTION preference, not an
 // engine rule, so it's tracked separately from currentRuleSelections()/gameState.rules. See
@@ -63,6 +79,7 @@ let appearance = {
   reducedMotion: false,
   showTimer: false,
   dimInvalidCards: true, // default: dim/desaturate a face-up card that isn't currently movable
+  keyboardMode: false, // opt-in arrow-key/Enter card selection - see keyboardModeActive below
 };
 
 // True if EITHER the OS-level prefers-reduced-motion is set, OR the player has explicitly
@@ -112,7 +129,14 @@ const settingsPanelEl = document.getElementById('settingsPanel');
 const settingsBackdropEl = document.getElementById('settingsBackdrop');
 const undoHotkeyButton = document.getElementById('undoHotkeyButton');
 const hintHotkeyButton = document.getElementById('hintHotkeyButton');
+const selectLeftHotkeyButton = document.getElementById('selectLeftHotkeyButton');
+const selectRightHotkeyButton = document.getElementById('selectRightHotkeyButton');
+const selectUpHotkeyButton = document.getElementById('selectUpHotkeyButton');
+const selectDownHotkeyButton = document.getElementById('selectDownHotkeyButton');
+const moveHotkeyButton = document.getElementById('moveHotkeyButton');
 const hotkeysSection = document.getElementById('hotkeysSection');
+const keyboardModeCheckbox = document.getElementById('keyboardModeCheckbox');
+const keyboardModeHotkeysEl = document.getElementById('keyboardModeHotkeys');
 const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const fourColorCheckbox = document.getElementById('fourColorCheckbox');
@@ -154,6 +178,7 @@ function showConfirm(message, { gameChoices = false, searching = false } = {}) {
   return new Promise(resolve => {
     const previousFocus = document.activeElement;
     confirmMessageEl.textContent = message;
+    confirmMessageEl.hidden = !message;
     confirmDialogEl.hidden = false;
     confirmBackdropEl.hidden = false;
     confirmOkButton.hidden = searching;
@@ -214,7 +239,8 @@ function applySavedDefaults(saved) {
   }
   if (!FACE_DECKS.some(d => d.id === appearance.faceDeck)) appearance.faceDeck = 'aiSimplified';
   if (appearance.back !== 'random' && !CARD_BACKS.some(d => d.id === appearance.back)) appearance.back = 'spider-silk';
-  for (const action of ['hint', 'undo']) if (typeof saved.hotkeys?.[action] === 'string') hotkeys[action] = saved.hotkeys[action];
+  for (const action of Object.keys(hotkeys)) if (typeof saved.hotkeys?.[action] === 'string') hotkeys[action] = saved.hotkeys[action];
+  resolveHotkeyConflicts();
   if ([1,2,4].includes(saved.rules?.suitCount)) {
     suitCountSelect.value = String(saved.rules.suitCount);
     allowEmptyDealCheckbox.checked = Boolean(saved.rules.allowDealOnEmptyColumn);
@@ -224,9 +250,11 @@ function applySavedDefaults(saved) {
   difficultySliderRow.hidden = !difficultyEnabled;
   if (Number.isFinite(saved.difficultySliderValue)) difficultySliderValue = Math.max(0, Math.min(100, saved.difficultySliderValue));
   difficultySlider.value = String(difficultySliderValue);
+  // Must run before updateDifficultySliderFill - its "hard" end reads --felt-dark live, which
+  // isn't the saved background's actual value until data-background is applied to <html>.
+  applyRootAttributes();
   updateDifficultySliderFill();
-  undoHotkeyButton.textContent = hotkeys.undo.toUpperCase();
-  hintHotkeyButton.textContent = hotkeys.hint.toUpperCase();
+  for (const action of Object.keys(hotkeys)) HOTKEY_BUTTONS[action].textContent = hotkeyLabel(hotkeys[action]);
 }
 
 function saveCurrentAsDefault() {
@@ -352,18 +380,21 @@ function mixHexColor(fromHex, toHex, t) {
   return `rgb(${mixChannel(16)}, ${mixChannel(8)}, ${mixChannel(0)})`;
 }
 
-const DIFFICULTY_HARD_HEX = '#260638'; // keep in sync with --difficulty-hard in styles.css
-
 // Paints the slider's own fill (left of the thumb) as one solid color that shifts from brass
-// to deep purple as the value rises, rather than a fixed gradient sitting under the thumb -
-// see the --fill-color/--fill-percent custom properties in styles.css. Square-rooting the
-// 0-1 position biases the ramp so purple shows up well before the slider actually reaches its
-// hard end, rather than only reading as purple right at the last stretch.
+// to the player's own chosen background color as the value rises, rather than a fixed
+// gradient sitting under the thumb - see the --fill-color/--fill-percent custom properties in
+// styles.css. Reading --felt-dark live (rather than a hardcoded hex) is what makes the "hard"
+// end track whichever background the player has picked (Settings > Appearance), instead of a
+// fixed color unrelated to the rest of their chosen theme. Square-rooting the 0-1 position
+// biases the ramp so that color shows up well before the slider actually reaches its hard
+// end, rather than only reading as different right at the last stretch.
 function updateDifficultySliderFill() {
   const percent = Number(difficultySlider.value);
-  const brassHex = getComputedStyle(document.documentElement).getPropertyValue('--brass').trim();
+  const rootStyle = getComputedStyle(document.documentElement);
+  const brassHex = rootStyle.getPropertyValue('--brass').trim();
+  const hardHex = rootStyle.getPropertyValue('--felt-dark').trim();
   const t = Math.sqrt(percent / 100);
-  difficultySlider.style.setProperty('--fill-color', mixHexColor(brassHex, DIFFICULTY_HARD_HEX, t));
+  difficultySlider.style.setProperty('--fill-color', mixHexColor(brassHex, hardHex, t));
   difficultySlider.style.setProperty('--fill-percent', `${percent}%`);
 }
 
@@ -383,17 +414,8 @@ function nudgeDifficultySlider(direction) {
   updateDifficultySliderFill();
 }
 
-function hasActiveAttempt() {
-  return solutionReplayState === 'idle' && history.length > 0 && !isWon(gameState);
-}
-
 async function openGameChoices(stuck = false) {
   if (!gameState || startingGame || solving || !confirmDialogEl.hidden || !settingsPanelEl.hidden) return;
-  // Nothing to confirm away from yet - no moves, not won, not mid-replay - so New Game
-  // just deals, the same as it would after confirming "yes" on an untouched deal anyway.
-  if (!stuck && solutionReplayState === 'idle' && !history.length && !isWon(gameState)) {
-    return startNewGame();
-  }
   pauseSolutionReplay();
   flushPendingRunCompletion();
   cancelHintSequence();
@@ -401,8 +423,7 @@ async function openGameChoices(stuck = false) {
   const message = stuck ? 'No productive moves or deals remain. Choose what to do next.' :
     solutionReplayState !== 'idle' ? 'Leave the solution replay?' :
     isWon(gameState) ? 'You won! Play again or see how the solver won this deal.' :
-    hasActiveAttempt() ? 'Choosing an action ends this attempt and clears Undo.' :
-    'Start a different deal or watch the solution for this one.';
+    '';
   const answer = await showConfirm(message, { gameChoices:true });
   if (answer === 'confirm') return startNewGame();
   if (answer === 'restart') return restartGame();
@@ -1177,21 +1198,30 @@ function scoreDestination(card, destination) {
   return sameSuit ? 200 + runLength : 100 - runLength;
 }
 
-// Given every legal {from, cardIndex, to} move for one specific pickup, returns the single
-// best one. Ties (e.g. two equally good same-suit destinations) resolve to whichever came
-// first - a deterministic guess rather than refusing to act.
-function pickBestMove(state, candidateMoves) {
-  let best = null;
-  let bestScore = -1;
-  for (const move of candidateMoves) {
-    const movingCard = state.columns[move.from][move.cardIndex];
-    const score = scoreDestination(movingCard, state.columns[move.to]);
-    if (score > bestScore) {
-      bestScore = score;
-      best = move;
+// Given every legal {from, cardIndex, to} move for one specific pickup, ranks them best
+// destination first (see scoreDestination) - the first entry is always the single best move,
+// and the full order is what the re-tap cycle below walks through. Ties among genuinely
+// distinct destinations (e.g. two different off-suit landing spots) resolve to whichever came
+// first - a deterministic guess rather than refusing to act - but every empty column scores
+// identically (0) and is otherwise truly interchangeable, so only the first one is kept: a
+// player cycling away from a real match should land on the next real option, never bounce
+// from one empty tableau to another just because a second one happens to exist.
+function rankDestinations(state, candidateMoves) {
+  const scored = candidateMoves.map((move) => ({
+    move,
+    score: scoreDestination(state.columns[move.from][move.cardIndex], state.columns[move.to]),
+  }));
+  scored.sort((a, b) => b.score - a.score); // stable - ties keep their original (enumeration) order
+  const ranked = [];
+  let sawEmpty = false;
+  for (const { move, score } of scored) {
+    if (score === 0) {
+      if (sawEmpty) continue;
+      sawEmpty = true;
     }
+    ranked.push(move);
   }
-  return best;
+  return ranked;
 }
 
 // ---- Rendering ----
@@ -1267,6 +1297,9 @@ function buildCardElement(card, column, cardIndex, start) {
   if (card.faceUp && !(cardIndex >= start)) {
     el.classList.add('notMovable');
   }
+  if (keyboardSelection && keyboardSelection.column === column && keyboardSelection.cardIndex === cardIndex) {
+    el.classList.add('keyboardSelected');
+  }
   return el;
 }
 
@@ -1331,7 +1364,6 @@ function render() {
   settleArrivals();
   onBoardPointerCancel();
   cancelHintSequence();
-  newGameButton.textContent = hasActiveAttempt() ? 'Give Up' : 'New Game';
   updateFourColorVisibility();
   const dealCount = gameState.stock.length / 10;
   stockRowEl.disabled = solutionReplayState !== 'idle' || dealCount === 0;
@@ -1351,6 +1383,7 @@ function render() {
   }
   const isStuck = solutionReplayState === 'idle' && !runCompletionAnimating && renderStatus();
   if (solutionReplayState !== 'idle') updateSolutionTransportUI();
+  sanitizeKeyboardSelection(); // before renderBoard, which itself forces a rebuild of whatever column(s) the selection touches
   renderBoard();
   undoButton.disabled = history.length === 0;
   renderTimerText();
@@ -1363,6 +1396,13 @@ function render() {
 // Only the source and destination normally need new card elements.
 let lastColumns = [];
 let lastStyle = '';
+// keyboardSelection as of the last renderBoard() call, as a "column:cardIndex" key (or null)
+// - compared against the CURRENT selection below so a pure selection change (nothing in
+// gameState itself) still forces a rebuild, including an Up/Down move that stays within the
+// same column (a bare column-index comparison alone would miss that - same column, different
+// card). Tracked alongside lastColumns/lastStyle, not patched into the DOM separately from
+// them, so there's one single cache to keep consistent rather than two that can drift apart.
+let lastKeyboardSelectionKey = null;
 function renderBoard() {
   // About to tear down every card element - any peek's elements would be stale/detached,
   // and restoring a doomed element's margin would be pointless anyway.
@@ -1379,12 +1419,16 @@ function renderBoard() {
       boardEl.appendChild(el);
     });
   }
+  const keyboardSelectionKey = keyboardSelection ? `${keyboardSelection.column}:${keyboardSelection.cardIndex}` : null;
+  const lastSelectionColumn = lastKeyboardSelectionKey == null ? null : Number(lastKeyboardSelectionKey.split(':')[0]);
+  const selectionChanged = keyboardSelectionKey !== lastKeyboardSelectionKey;
   columns.forEach((column, index) => {
     const el = boardEl.children[index];
     // The model is immutable, but DOM animation and drag state are not. A
     // missing card or an unfinished visual effect invalidates this stack.
     const clean = el.children.length === column.length && !el.querySelector('[style*="visibility: hidden"]');
-    if (column === lastColumns[index] && lastStyle === style && clean) return;
+    const touchedBySelection = selectionChanged && (index === keyboardSelection?.column || index === lastSelectionColumn);
+    if (column === lastColumns[index] && lastStyle === style && clean && !touchedBySelection) return;
     const start = runStart(column);
     delete el.dataset.layout;
     el.replaceChildren(...column.map((card, cardIndex) => buildCardElement(card, index, cardIndex, start)));
@@ -1392,6 +1436,7 @@ function renderBoard() {
   });
   lastColumns = columns;
   lastStyle = style;
+  lastKeyboardSelectionKey = keyboardSelectionKey;
   applyDynamicOverlap(Array.from(boardEl.children));
 }
 
@@ -1666,10 +1711,13 @@ function renderStatus() {
 // column - see below) on that would silently walk the card somewhere the player never chose.
 const RETAP_CYCLE_MIN_DELAY_MS = 500;
 
+// Returns the move it committed (or undefined if nothing happened) - keyboard mode's "move
+// selected card" (see below) needs to know synchronously where the card is headed, since the
+// actual state update can land a moment later behind a travel animation.
 function handleCardTap(columnIndex, cardIndex) {
-  if (cardIndex === null || solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return; // tapped empty space - nothing to pick up
+  if (cardIndex === null || solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return undefined; // tapped empty space - nothing to pick up
   const tappedCard = gameState.columns[columnIndex]?.[cardIndex];
-  if (!tappedCard?.faceUp) return;
+  if (!tappedCard?.faceUp) return undefined;
 
   // Re-tapping the exact card a tap-move just placed, when it had more than one legal
   // destination at the time it was picked up, advances to the next one rather than
@@ -1682,13 +1730,14 @@ function handleCardTap(columnIndex, cardIndex) {
     history[history.length - 1] === lastAutoMove.preMoveState &&
     lastAutoMove.candidateMoves.length > 1
   ) {
-    if (Date.now() - lastAutoMove.committedAt < RETAP_CYCLE_MIN_DELAY_MS) return; // debounce - see above
+    if (Date.now() - lastAutoMove.committedAt < RETAP_CYCLE_MIN_DELAY_MS) return undefined; // debounce - see above
     const moveIndex = (lastAutoMove.moveIndex + 1) % lastAutoMove.candidateMoves.length;
     history.pop(); // drop the move being cycled away from - commitMove below re-pushes the same pre-move state
     gameState = lastAutoMove.preMoveState;
-    commitMove(lastAutoMove.candidateMoves[moveIndex]);
+    const cycledMove = lastAutoMove.candidateMoves[moveIndex];
+    commitMove(cycledMove);
     lastAutoMove = { ...lastAutoMove, moveIndex, committedAt: Date.now() };
-    return;
+    return cycledMove;
   }
 
   const candidateMoves = legalMoves(gameState).filter(
@@ -1701,12 +1750,112 @@ function handleCardTap(columnIndex, cardIndex) {
     // genuinely nowhere to go (nothing covers it, so peek never had anything to open up
     // there), has no peek to show instead, so it still needs the shake as its only feedback.
     flashNoLegalMove(columnIndex, cardIndex);
-    return;
+    return undefined;
   }
   const preMoveState = gameState;
-  const best = pickBestMove(gameState, candidateMoves);
-  commitMove(best);
-  lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves, moveIndex: candidateMoves.indexOf(best), committedAt: Date.now() };
+  const ranked = rankDestinations(gameState, candidateMoves);
+  commitMove(ranked[0]);
+  lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves: ranked, moveIndex: 0, committedAt: Date.now() };
+  return ranked[0];
+}
+
+// ---- Keyboard mode: an opt-in (Settings > Controls), PC-only alternative to drag/tap.
+// Rebindable keys (default WASD + Space, see hotkeys above) move a selection cursor between
+// pickable cards - left/right between columns, up/down within one - and "move" commits
+// whatever's selected via the exact same ranking/cycling logic a tap uses (handleCardTap
+// above). Entirely inert unless appearance.keyboardMode is on AND the device isn't
+// touch-primary (isCoarsePointerDevice) - the selection state below is never populated
+// otherwise, so there's no "partially on" state to account for anywhere else. ----
+
+let keyboardSelection = null; // { column, cardIndex, cardId } - only ever set while keyboard mode is active
+
+function keyboardModeActive() {
+  return appearance.keyboardMode && !isCoarsePointerDevice();
+}
+
+function isSelectableCard(column, cardIndex) {
+  return Boolean(gameState) && isPickupStart(gameState, column, cardIndex);
+}
+
+function findCardPosition(state, cardId) {
+  for (let column = 0; column < state.columns.length; column++) {
+    const cardIndex = state.columns[column].findIndex((c) => c.id === cardId);
+    if (cardIndex !== -1) return { column, cardIndex };
+  }
+  return null;
+}
+
+// The nearest column at or after `from` (stepping by `direction`, +1/-1) with a pickable
+// card - skips empty columns and ones sitting entirely face-down, since neither has anything
+// a selection could ever land on. Null if no such column exists that way.
+function nearestSelectableColumn(from, direction) {
+  for (let column = from; column >= 0 && column < gameState.columns.length; column += direction) {
+    const lastIndex = gameState.columns[column].length - 1;
+    if (lastIndex >= 0 && isSelectableCard(column, lastIndex)) return column;
+  }
+  return null;
+}
+
+// The default landing spot within a column: the TOP of its movable run (runStart), not its
+// exposed bottom card - that's the longest legal pickup, the most useful starting point when
+// arriving at a column fresh (an Up/Down press can still narrow it down from there).
+function topOfRunSelection(column, columnIndex) {
+  const cardIndex = runStart(column);
+  return { column: columnIndex, cardIndex, cardId: column[cardIndex].id };
+}
+
+// Keeps the selection valid across anything that changes the board (a move, undo, deal, new
+// game, restart, a run completing). Prefers following the exact same physical card (by id)
+// to wherever it currently sits - covers a tap-cycle, a committed move, AND an undo that
+// restores it to a completely different column - over abandoning the selection just because
+// its old column/cardIndex no longer point at it. Only falls back to the first selectable
+// column (top of its run) when that exact card is genuinely gone (e.g. it just completed a
+// run) or there was no selection yet. Cleared entirely if nothing anywhere is pickable (e.g.
+// the game was just won) or keyboard mode itself isn't active.
+function sanitizeKeyboardSelection() {
+  if (!keyboardModeActive() || !gameState) { keyboardSelection = null; return; }
+  if (keyboardSelection) {
+    const pos = findCardPosition(gameState, keyboardSelection.cardId);
+    if (pos && isSelectableCard(pos.column, pos.cardIndex)) {
+      keyboardSelection = { ...pos, cardId: keyboardSelection.cardId };
+      return;
+    }
+  }
+  const column = nearestSelectableColumn(0, 1);
+  keyboardSelection = column == null ? null : topOfRunSelection(gameState.columns[column], column);
+}
+
+// Arrow-key (or whatever selectUp/Down/Left/Right are bound to) navigation - purely a
+// selection change, no game state involved, so a direct renderBoard() (which itself forces a
+// rebuild of whatever column(s) the selection touches - see lastKeyboardSelectionKey there)
+// is enough; the rest of render()'s bookkeeping (status text, timer, persistence) has
+// nothing new to say about a cursor move.
+function onKeyboardArrow(direction) {
+  sanitizeKeyboardSelection();
+  if (keyboardSelection) {
+    const { column, cardIndex } = keyboardSelection;
+    if (direction === 'ArrowUp' || direction === 'ArrowDown') {
+      const start = runStart(gameState.columns[column]);
+      const next = direction === 'ArrowUp' ? Math.max(start, cardIndex - 1) : Math.min(gameState.columns[column].length - 1, cardIndex + 1);
+      keyboardSelection = { column, cardIndex: next, cardId: gameState.columns[column][next].id };
+    } else {
+      const step = direction === 'ArrowLeft' ? -1 : 1;
+      const nextColumn = nearestSelectableColumn(column + step, step);
+      if (nextColumn != null) keyboardSelection = topOfRunSelection(gameState.columns[nextColumn], nextColumn);
+    }
+  }
+  renderBoard();
+}
+
+// Commits whatever's selected, same as a tap on that card - including the same re-press-to-
+// cycle-the-next-candidate behavior (see handleCardTap/lastAutoMove above). Deliberately
+// doesn't compute the card's new position itself: commitMove's own render() (whenever it
+// actually lands, possibly deferred behind a travel animation) calls sanitizeKeyboardSelection
+// above, which re-finds this exact card by id wherever it ends up - the same mechanism an
+// undo restoring it elsewhere relies on, so this doesn't need its own separate prediction.
+function onKeyboardMoveSelected() {
+  if (!keyboardSelection || !gameState) return;
+  handleCardTap(keyboardSelection.column, keyboardSelection.cardIndex);
 }
 
 // Brief, subtle feedback for a tap that can't go anywhere - a small shake under normal
@@ -2288,11 +2437,27 @@ function openSettings() {
 if (isCoarsePointerDevice()) hotkeysSection.hidden = true;
 
 // Which hotkey action (if any) is currently waiting for its next keypress to rebind to,
-// and the button that should reflect it - generalized so Undo and Hint (and future
-// actions) share one listening/rebinding mechanism instead of each duplicating it.
+// and the button that should reflect it - generalized so every action below shares one
+// listening/rebinding mechanism instead of each duplicating it.
 let listeningForHotkeyAction = null;
-const HOTKEY_BUTTONS = { undo: undoHotkeyButton, hint: hintHotkeyButton };
+const HOTKEY_BUTTONS = {
+  undo: undoHotkeyButton, hint: hintHotkeyButton,
+  selectLeft: selectLeftHotkeyButton, selectRight: selectRightHotkeyButton,
+  selectUp: selectUpHotkeyButton, selectDown: selectDownHotkeyButton, move: moveHotkeyButton,
+};
+// Only the always-on actions - selectLeft/Right/Up/Down and move are handled separately in
+// onGlobalKeyDown (gated by keyboardModeActive(), and exempt from the "ignore a focused
+// button" guard that these two rely on; see there).
 const HOTKEY_ACTIONS = { undo, hint: showHint };
+const DIRECTION_HOTKEY_ACTIONS = { selectLeft: 'ArrowLeft', selectRight: 'ArrowRight', selectUp: 'ArrowUp', selectDown: 'ArrowDown' };
+
+// A stored hotkey value is always event.key.toLowerCase() - a single printable character for
+// undo/hint (unchanged), or a named key (an arrow, "enter", " ") for the select/move actions,
+// since those need keys .toUpperCase() wouldn't render sensibly for a button label.
+const HOTKEY_DISPLAY_NAMES = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', ' ': 'Space', enter: 'Enter', escape: 'Esc', tab: 'Tab' };
+function hotkeyLabel(key) {
+  return HOTKEY_DISPLAY_NAMES[key] ?? key.toUpperCase();
+}
 
 function closeSettings() {
   settingsPanelEl.hidden = true;
@@ -2305,7 +2470,7 @@ function closeSettings() {
 function stopListeningForHotkey() {
   if (listeningForHotkeyAction) {
     HOTKEY_BUTTONS[listeningForHotkeyAction].classList.remove('listening');
-    HOTKEY_BUTTONS[listeningForHotkeyAction].textContent = hotkeys[listeningForHotkeyAction].toUpperCase();
+    HOTKEY_BUTTONS[listeningForHotkeyAction].textContent = hotkeyLabel(hotkeys[listeningForHotkeyAction]);
   }
   listeningForHotkeyAction = null;
 }
@@ -2345,21 +2510,56 @@ function onGlobalKeyDown(event) {
   }
   if (listeningForHotkeyAction) {
     event.preventDefault();
-    if (event.key.length !== 1) return;
     const action = listeningForHotkeyAction;
-    const other = action === 'undo' ? 'hint' : 'undo';
-    if (hotkeys[other] === event.key.toLowerCase()) {
-      hotkeys[other] = hotkeys[action];
-      HOTKEY_BUTTONS[other].textContent = hotkeys[other].toUpperCase();
+    const newKey = event.key.toLowerCase();
+    const previousKey = hotkeys[action];
+    // Whichever OTHER action (if any) already owns the key just pressed gets swapped onto
+    // this action's old key, rather than ending up with no key bound to anything.
+    const conflicting = Object.keys(hotkeys).find((other) => other !== action && hotkeys[other] === newKey);
+    if (conflicting) {
+      hotkeys[conflicting] = previousKey;
+      HOTKEY_BUTTONS[conflicting].textContent = hotkeyLabel(previousKey);
     }
-    hotkeys[action] = event.key.toLowerCase();
-    HOTKEY_BUTTONS[action].textContent = hotkeys[action].toUpperCase();
+    hotkeys[action] = newKey;
+    HOTKEY_BUTTONS[action].textContent = hotkeyLabel(newKey);
     HOTKEY_BUTTONS[action].classList.remove('listening');
     listeningForHotkeyAction = null;
     return;
   }
-  // Ignore hotkeys while any other control might legitimately want the keystroke.
-  if (modal || event.repeat || event.target.closest?.('select, input, button')) return;
+  // Deliberately NOT excluded by focus sitting on a <button> (unlike the hotkey guard just
+  // below) - closing any dialog in this app returns focus to whatever button opened it
+  // (closeSettings, settle() in showConfirm, etc.), so excluding buttons here would make
+  // select/move stop working the instant any dialog had ever been opened. select/input are
+  // still excluded - a bound key could easily be one with real native meaning there (moving
+  // within a dropdown, caret movement in a text field) that this shouldn't hijack.
+  // preventDefault here also stops the browser's own "Enter/Space activates the focused
+  // button" default action from ALSO firing alongside onKeyboardMoveSelected below, in case
+  // either one is ever rebound onto Enter or Space while a button happens to have focus.
+  if (
+    !modal && !event.repeat && !event.target.closest?.('select, input') &&
+    keyboardModeActive() && gameState && solutionReplayState === 'idle' &&
+    !solving && !startingGame && !runCompletionAnimating
+  ) {
+    const pressedKey = event.key.toLowerCase();
+    const direction = Object.keys(DIRECTION_HOTKEY_ACTIONS).find((action) => hotkeys[action] === pressedKey);
+    if (direction) {
+      event.preventDefault();
+      onKeyboardArrow(DIRECTION_HOTKEY_ACTIONS[direction]);
+      return;
+    }
+    if (hotkeys.move === pressedKey) {
+      event.preventDefault();
+      onKeyboardMoveSelected();
+      return;
+    }
+  }
+  // Ignore hotkeys while any other control might legitimately want the keystroke. NOT
+  // excluded by focus merely sitting on a <button> (plain buttons have no native behavior
+  // for an arbitrary letter key, unlike Enter/Space) - closing any dialog in this app returns
+  // focus to whatever button opened it, so excluding buttons here would silently break U/H
+  // the instant any dialog had ever been opened, same issue the select/move guard above
+  // avoids for the same reason.
+  if (modal || event.repeat || event.target.closest?.('select, input')) return;
   const key = event.key.toLowerCase();
   for (const action in HOTKEY_ACTIONS) {
     if (hotkeys[action] === key) {
@@ -2404,6 +2604,8 @@ function populateAppearanceSelects() {
   reducedMotionCheckbox.checked = appearance.reducedMotion;
   showTimerCheckbox.checked = appearance.showTimer;
   dimInvalidCardsCheckbox.checked = appearance.dimInvalidCards;
+  keyboardModeCheckbox.checked = appearance.keyboardMode;
+  keyboardModeHotkeysEl.hidden = !appearance.keyboardMode;
 }
 
 // Syncs every appearance choice that's expressed as a root data-attribute (rather than
@@ -2420,6 +2622,7 @@ function applyRootAttributes() {
 function onBackgroundChange() {
   appearance = { ...appearance, background: backgroundSelect.value };
   applyRootAttributes();
+  updateDifficultySliderFill(); // the "hard" end tracks --felt-dark (see there) - refresh it the instant the background actually changes
 }
 
 function onFaceDeckChange() {
@@ -2459,6 +2662,13 @@ function onReducedMotionChange() {
 function onDimInvalidCardsChange() {
   appearance = { ...appearance, dimInvalidCards: dimInvalidCardsCheckbox.checked };
   applyRootAttributes();
+}
+
+function onKeyboardModeChange() {
+  appearance = { ...appearance, keyboardMode: keyboardModeCheckbox.checked };
+  keyboardModeHotkeysEl.hidden = !appearance.keyboardMode;
+  sanitizeKeyboardSelection(); // establishes a starting selection immediately on turning on, or clears it on turning off
+  if (gameState) renderBoard();
 }
 
 // Only controls whether the timer is DISPLAYED - the elapsed count itself (see
@@ -2699,7 +2909,9 @@ async function onCheckForUpdatesClick() {
   if (!swRegistration) return;
   checkForUpdatesButton.disabled = true;
   checkForUpdatesButton.textContent = 'Checking…';
-  await Promise.all([swRegistration.update().catch(() => {}), refreshOfflineStatus()]);
+
+  let settled = false;
+  let settleTimer = null;
 
   const reportUpToDate = () => {
     checkForUpdatesButton.disabled = false;
@@ -2712,23 +2924,14 @@ async function onCheckForUpdatesClick() {
     }, MANUAL_UPDATE_UP_TO_DATE_MS);
   };
 
-  // A worker that already finished installing (found by an earlier background check, or one
-  // that completed in the moment between the update() call above and here) moves to .waiting,
-  // not .installing - checking only .installing would miss it and wrongly report "up to date"
-  // on an update that's actually already sitting there ready to go.
-  if (swRegistration.waiting) {
-    checkForUpdatesButton.disabled = false;
-    showUpdateAvailable(swRegistration.waiting);
-    return;
-  }
+  const finishOnce = () => {
+    if (settled) return;
+    settled = true;
+    swRegistration.removeEventListener('updatefound', onUpdateFound);
+    if (settleTimer) clearTimeout(settleTimer);
+    reportUpToDate();
+  };
 
-  const installing = swRegistration.installing;
-  if (!installing) {
-    // Nothing started installing - genuinely nothing new to report, but still worth a short
-    // pause so "Checking…" doesn't flash by instantly.
-    setTimeout(reportUpToDate, MANUAL_UPDATE_CHECK_SETTLE_MS);
-    return;
-  }
   // update() found a new worker and it's now installing (fetching/caching every asset) -
   // that can genuinely take longer than a couple of seconds on a real network, so wait for
   // it to actually finish (or fail) rather than declaring "up to date" on a fixed timer that
@@ -2737,18 +2940,52 @@ async function onCheckForUpdatesClick() {
   // player isn't told "up to date" while a download is actively running. 'installed' here is
   // also exactly what the updatefound/statechange listener in registerServiceWorker reacts to
   // by calling showUpdateAvailable - by the time this fires, that's already hidden the button,
-  // and reportUpToDate below notices (checkForUpdatesButton.hidden) and stays quiet.
-  checkForUpdatesButton.textContent = 'Downloading…';
-  let settled = false;
-  const finishOnce = () => {
-    if (settled) return;
-    settled = true;
-    reportUpToDate();
+  // and reportUpToDate above notices (checkForUpdatesButton.hidden) and stays quiet.
+  const watchInstalling = (installing) => {
+    swRegistration.removeEventListener('updatefound', onUpdateFound);
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+    checkForUpdatesButton.textContent = 'Downloading…';
+    installing.addEventListener('statechange', () => {
+      if (installing.state === 'installed' || installing.state === 'redundant') finishOnce();
+    });
+    setTimeout(finishOnce, MANUAL_UPDATE_INSTALL_TIMEOUT_MS);
   };
-  installing.addEventListener('statechange', () => {
-    if (installing.state === 'installed' || installing.state === 'redundant') finishOnce();
-  });
-  setTimeout(finishOnce, MANUAL_UPDATE_INSTALL_TIMEOUT_MS);
+
+  // update() resolving does NOT guarantee .installing is already populated by the time the
+  // synchronous checks below run - the browser can take a moment to actually start the
+  // install after update() settles. Without this, a download that was genuinely about to
+  // start (or had just started) could still get waved through as "up to date" by the
+  // no-installing branch below, firing its fixed settle timer before .installing ever caught
+  // up. The registration's own updatefound event is the race-free signal for "an install
+  // genuinely just began", so it's wired up before calling update() to catch that case.
+  const onUpdateFound = () => {
+    if (settled || !swRegistration.installing) return;
+    watchInstalling(swRegistration.installing);
+  };
+  swRegistration.addEventListener('updatefound', onUpdateFound);
+
+  await Promise.all([swRegistration.update().catch(() => {}), refreshOfflineStatus()]);
+
+  // A worker that already finished installing (found by an earlier background check, or one
+  // that completed in the moment between the update() call above and here) moves to .waiting,
+  // not .installing - checking only .installing would miss it and wrongly report "up to date"
+  // on an update that's actually already sitting there ready to go.
+  if (swRegistration.waiting) {
+    showUpdateAvailable(swRegistration.waiting); // hides checkForUpdatesButton before finishOnce's reportUpToDate can check it
+    finishOnce();
+    return;
+  }
+
+  if (swRegistration.installing) {
+    watchInstalling(swRegistration.installing);
+    return;
+  }
+
+  // Nothing installing yet by this point - genuinely nothing new to report, most of the
+  // time. But updatefound (above) can still land a moment later than this, so this is a
+  // wait-and-see timer, not an immediate verdict - watchInstalling cancels it the instant an
+  // install actually shows up, same as finishOnce does for its own settle pause.
+  settleTimer = setTimeout(finishOnce, MANUAL_UPDATE_CHECK_SETTLE_MS);
 }
 
 function registerServiceWorker() {
@@ -2809,8 +3046,9 @@ document.getElementById('hintButton').addEventListener('click', showHint);
 settingsButton.addEventListener('click', openSettings);
 document.getElementById('closeSettingsButton').addEventListener('click', closeSettings);
 settingsBackdropEl.addEventListener('click', createArmedAction(() => flashArmPulse(settingsPanelEl), closeSettings));
-undoHotkeyButton.addEventListener('click', () => startListeningForHotkey('undo'));
-hintHotkeyButton.addEventListener('click', () => startListeningForHotkey('hint'));
+for (const action of Object.keys(HOTKEY_BUTTONS)) {
+  HOTKEY_BUTTONS[action].addEventListener('click', () => startListeningForHotkey(action));
+}
 window.addEventListener('keydown', onGlobalKeyDown);
 suitCountSelect.addEventListener('change', updateFourColorVisibility);
 backgroundSelect.addEventListener('change', onBackgroundChange);
@@ -2826,6 +3064,7 @@ difficultyIncreaseButton.addEventListener('click', () => nudgeDifficultySlider(1
 portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
 reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
 dimInvalidCardsCheckbox.addEventListener('change', onDimInvalidCardsChange);
+keyboardModeCheckbox.addEventListener('change', onKeyboardModeChange);
 showTimerCheckbox.addEventListener('change', onShowTimerChange);
 saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
 installButton.addEventListener('click', onInstallButtonClick);

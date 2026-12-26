@@ -28,7 +28,7 @@
 <body>
   <div id="topBar">
     <div class="topBarGroup topBarLeft">
-      <button id="newGameButton" aria-haspopup="dialog">New Game</button>
+      <button id="newGameButton" aria-haspopup="dialog">Game</button>
       <button id="settingsButton" aria-haspopup="true" aria-expanded="false">Settings</button>
       <span id="timerText" class="timerText" hidden>0:00</span>
     </div>
@@ -171,7 +171,10 @@
           </div>
         </div>
         <div id="hotkeysSection" class="settingsHotkeys">
-          <h4>Keyboard shortcuts</h4>
+          <label class="checkboxRow">
+            <input type="checkbox" id="keyboardModeCheckbox" class="bigCheckbox">
+            Keyboard mode
+          </label>
           <div class="settingsRow">
             Undo
             <button id="undoHotkeyButton" class="hotkeyButton" type="button">U</button>
@@ -179,6 +182,28 @@
           <div class="settingsRow">
             Hint
             <button id="hintHotkeyButton" class="hotkeyButton" type="button">H</button>
+          </div>
+          <div id="keyboardModeHotkeys" hidden>
+            <div class="settingsRow">
+              Select left
+              <button id="selectLeftHotkeyButton" class="hotkeyButton" type="button">A</button>
+            </div>
+            <div class="settingsRow">
+              Select right
+              <button id="selectRightHotkeyButton" class="hotkeyButton" type="button">D</button>
+            </div>
+            <div class="settingsRow">
+              Select up
+              <button id="selectUpHotkeyButton" class="hotkeyButton" type="button">W</button>
+            </div>
+            <div class="settingsRow">
+              Select down
+              <button id="selectDownHotkeyButton" class="hotkeyButton" type="button">S</button>
+            </div>
+            <div class="settingsRow">
+              Move selected card
+              <button id="moveHotkeyButton" class="hotkeyButton" type="button">Enter</button>
+            </div>
           </div>
           <p class="hint">Select a shortcut, then press the key you want to assign.</p>
         </div>
