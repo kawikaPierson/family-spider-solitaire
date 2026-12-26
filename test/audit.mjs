@@ -7,7 +7,7 @@ import {adapterEngine, bandOf, seedFromStarterCatalog, takeVerifiedDeal, verifie
 import {effectiveScore, verifyCacheEntry} from '../engine/difficultyCache.js';
 import {groupSolution} from '../engine/strategicGroups.js';
 import {solutionFor, encodeSession, decodeSession} from '../engine/session.js';
-import {gestureIntent, dropTarget} from '../ui/gesture.js';
+import {gestureIntent, dropTarget, extendColumnRectsToRowHeight} from '../ui/gesture.js';
 const catalog = JSON.parse(readFileSync(new URL('../assets/starterDifficultyDeals.json',import.meta.url)));
 const rules = (suitCount, allowDealOnEmptyColumn=false) => ({suitCount,allowDealOnEmptyColumn});
 const opening = (e, strict=false) => createGame(e.certificate.initialState.seed, rules(e.suitCount, !strict));
@@ -133,9 +133,30 @@ test('Gesture thresholds and two-row drop targets',()=>{
   assert.equal(gestureIntent(6,0,'mouse',true,false),'drag');
   assert.equal(gestureIntent(20,0,'touch',false,false),'browse');
   const rects=[0,1,2,3,4,5].map(i=>({left:(i%3)*80,right:(i%3)*80+75,top:i<3?0:200,bottom:i<3?180:380}));
-  assert.equal(dropTarget(174,60,rects,[1,2],0),2);
-  assert.equal(dropTarget(159,60,rects,[1,2],0),2);
-  assert.equal(dropTarget(7,240,rects,[1,3],0),3);
-  assert.equal(dropTarget(90,240,rects,[1,2],0),null);
-  assert.equal(dropTarget(37,30,rects,[1,2],0),null);
+  const card=(left,top,width=70,height=100)=>({left,top,right:left+width,bottom:top+height});
+  // Mostly (5/7) over column 2, the rest spilling onto column 1 - the bigger share wins.
+  assert.equal(dropTarget(card(140,20),rects,[1,2],0),2);
+  // Mostly (5/7) over column 3 in the second row, spilling off the left edge of the board.
+  assert.equal(dropTarget(card(-20,220),rects,[1,3],0),3);
+  // Only grazes the bottom corners of columns 1 and 2 - under 5% of the card and under 3%
+  // of either column either way - a real miss, not just below one threshold.
+  assert.equal(dropTarget(card(150,175),rects,[1,2],0),null);
+  // No overlap with either legal column at all (both hits land on the source column, which
+  // is excluded) - nothing to steal the drop from zero.
+  assert.equal(dropTarget(card(10,10),rects,[1,2],0),null);
+  // A short column (e.g. a lone exposed card near the bottom of a row with nothing under
+  // it) only gets a sliver (40/70 = 12%) of the card's own area, under the 15% card bar - but
+  // that sliver is 53% of the short column's own small footprint, enough to still count.
+  const shortColumn=[{left:30,right:105,top:50,bottom:71}];
+  assert.equal(dropTarget(card(0,50),shortColumn,[0],-1),0);
+  // extendColumnRectsToRowHeight stretches a short column down to its row's tallest sibling,
+  // never into a different row (even one directly below it).
+  const mixedRow=[{left:0,right:75,top:0,bottom:60},{left:80,right:155,top:0,bottom:180},{left:0,right:75,top:200,bottom:260}];
+  const extended=extendColumnRectsToRowHeight(mixedRow);
+  assert.equal(extended[0].bottom,180);
+  assert.equal(extended[1].bottom,180);
+  assert.equal(extended[2].bottom,260);
+  // A drop into that recovered space below the short column's own last card (its un-extended
+  // box stopped at y=60) still lands on it - this is the gap a real finger normally drops in.
+  assert.equal(dropTarget(card(0,80),[extended[0],extended[1]],[0,1],-1),0);
 });

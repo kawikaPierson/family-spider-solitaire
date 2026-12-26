@@ -18,7 +18,7 @@ import {
 import { hasProductiveMoveAvailable } from '../engine/progressCheck.js';
 import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js';
 
-import { PEEK_HOLD_MS, gestureIntent, dragSlop, dropTarget } from './gesture.js';
+import { PEEK_HOLD_MS, gestureIntent, dragSlop, dropTarget, extendColumnRectsToRowHeight } from './gesture.js';
 import { runStart } from '../engine/strategySearch.js';
 
 let gameState = null;
@@ -1264,11 +1264,7 @@ function buildCardElement(card, column, cardIndex, start) {
   else el.innerHTML = cardBackHtml();
   // A face-up card that ISN'T a legal pickup (the suited descending run above it breaks
   // here) is visibly dimmed - purely from what's already on screen, no hidden information.
-  if (card.faceUp && cardIndex >= start) {
-    el.tabIndex = 0;
-    el.setAttribute('role','button');
-    el.setAttribute('aria-label', card.rank + ' of ' + card.suit + ', column ' + (column + 1));
-  } else if (card.faceUp) {
+  if (card.faceUp && !(cardIndex >= start)) {
     el.classList.add('notMovable');
   }
   return el;
@@ -1373,7 +1369,6 @@ function renderBoard() {
   discardPeekState();
   const style = appearance.faceDeck + ':' + appearance.fourColor + ':' + resolveBackId(appearance.back, gameState.seed);
   const columns = gameState.columns;
-  const focusId = document.activeElement?.closest('.card')?.dataset.cardId;
   if (!boardEl.children.length) {
     columns.forEach((_, index) => {
       const el = document.createElement('div');
@@ -1398,7 +1393,6 @@ function renderBoard() {
   lastColumns = columns;
   lastStyle = style;
   applyDynamicOverlap(Array.from(boardEl.children));
-  if (focusId != null) boardEl.querySelector(`.card[data-card-id="${focusId}"]`)?.focus({preventScroll:true});
 }
 
 // Default ("natural"/uncompressed) overlap, as a fraction of card height, for a card whose
@@ -1666,6 +1660,12 @@ function renderStatus() {
 // ---- Tapping a card immediately commits to whatever the best legal destination is, if one
 // exists. ----
 
+// A re-tap that lands within this long after the first auto-move isn't a deliberate "try the
+// next one" - it's noise: an unsteady touch landing twice, or a touch/mouse event pair firing
+// for what was physically one tap. Cycling (or worse, re-evaluating from the card's new
+// column - see below) on that would silently walk the card somewhere the player never chose.
+const RETAP_CYCLE_MIN_DELAY_MS = 500;
+
 function handleCardTap(columnIndex, cardIndex) {
   if (cardIndex === null || solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return; // tapped empty space - nothing to pick up
   const tappedCard = gameState.columns[columnIndex]?.[cardIndex];
@@ -1682,11 +1682,12 @@ function handleCardTap(columnIndex, cardIndex) {
     history[history.length - 1] === lastAutoMove.preMoveState &&
     lastAutoMove.candidateMoves.length > 1
   ) {
+    if (Date.now() - lastAutoMove.committedAt < RETAP_CYCLE_MIN_DELAY_MS) return; // debounce - see above
     const moveIndex = (lastAutoMove.moveIndex + 1) % lastAutoMove.candidateMoves.length;
     history.pop(); // drop the move being cycled away from - commitMove below re-pushes the same pre-move state
     gameState = lastAutoMove.preMoveState;
     commitMove(lastAutoMove.candidateMoves[moveIndex]);
-    lastAutoMove = { ...lastAutoMove, moveIndex };
+    lastAutoMove = { ...lastAutoMove, moveIndex, committedAt: Date.now() };
     return;
   }
 
@@ -1705,7 +1706,7 @@ function handleCardTap(columnIndex, cardIndex) {
   const preMoveState = gameState;
   const best = pickBestMove(gameState, candidateMoves);
   commitMove(best);
-  lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves, moveIndex: candidateMoves.indexOf(best) };
+  lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves, moveIndex: candidateMoves.indexOf(best), committedAt: Date.now() };
 }
 
 // Brief, subtle feedback for a tap that can't go anywhere - a small shake under normal
@@ -2197,8 +2198,12 @@ function onBoardPointerUp(event) {
     const candidateMoves = legalMoves(gameState).filter(
       (m) => m.type === 'move' && m.from === pending.column && m.cardIndex === pending.cardIndex
     );
-    const rects = Array.from(boardEl.children, el => el.getBoundingClientRect());
-    const toColumn = dropTarget(event.clientX, event.clientY, rects, candidateMoves.map(m => m.to), pending.column);
+    const rects = extendColumnRectsToRowHeight(Array.from(boardEl.children, el => el.getBoundingClientRect()));
+    // Only the ghost's own top (landing) card's footprint, not its full multi-card height,
+    // is what should have to land on the destination - otherwise a long dragged run would
+    // get an oversized, unfair hit-box reaching well past wherever its own top card actually is.
+    const cardRect = pending.ghost.children[0].getBoundingClientRect();
+    const toColumn = dropTarget(cardRect, rects, candidateMoves.map(m => m.to), pending.column);
     const move = toColumn !== null ? candidateMoves.find((m) => m.to === toColumn) : undefined;
     if (move) {
       pending.ghost.remove();
@@ -2355,16 +2360,6 @@ function onGlobalKeyDown(event) {
   }
   // Ignore hotkeys while any other control might legitimately want the keystroke.
   if (modal || event.repeat || event.target.closest?.('select, input, button')) return;
-  const card = event.target.closest?.('.card');
-  // Enter can't be rebound (its event.key is "Enter", never length 1, so the listening
-  // branch above always rejects it) and always moves a card. Space normally does too, but
-  // a player can rebind it to Undo or Hint - in that case it means the hotkey instead, and
-  // Enter alone still moves the card.
-  if (card && (event.key === 'Enter' || event.key === ' ') && !Object.values(hotkeys).includes(event.key.toLowerCase())) {
-    event.preventDefault();
-    handleCardTap(Number(card.dataset.column), Number(card.dataset.cardIndex));
-    return;
-  }
   const key = event.key.toLowerCase();
   for (const action in HOTKEY_ACTIONS) {
     if (hotkeys[action] === key) {
