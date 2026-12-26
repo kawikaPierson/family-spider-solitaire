@@ -72,7 +72,11 @@ let appearance = {
   // than what a mouse-driven desktop gets. isCoarsePointerDevice is declared below as a
   // function declaration, so it's hoisted and already callable here.
   faceDeck: isCoarsePointerDevice() ? 'aiSimplifiedLarge' : 'aiSimplified',
-  fourColor: false,
+  // On by default so a player who's never touched this setting still gets four-color suits
+  // the first time they land on a 4-suit deal, rather than having to discover and opt into
+  // it themselves. Only matters once suitCount is 4 (see updateFourColorVisibility) - clubs
+  // and diamonds don't exist at 1 or 2 suits.
+  fourColor: true,
   back: 'spider-silk',
   handedness: 'right',
   portraitSingleRow: false, // default: split the portrait tableau into two rows of five
@@ -2948,7 +2952,15 @@ async function onCheckForUpdatesClick() {
     installing.addEventListener('statechange', () => {
       if (installing.state === 'installed' || installing.state === 'redundant') finishOnce();
     });
-    setTimeout(finishOnce, MANUAL_UPDATE_INSTALL_TIMEOUT_MS);
+    // Safety net only, for the rare case the statechange listener above never fires (missed
+    // event, browser quirk) - re-checks the worker's actual state rather than assuming it's
+    // done. A real download can legitimately take longer than this on a slow connection, and
+    // we know for certain an update exists at this point, so if it's still installing this
+    // must NOT fall through to reportUpToDate ("up to date" would be a flat lie here) - it just
+    // leaves "Downloading…" up and keeps waiting on the statechange listener to finish the job.
+    setTimeout(() => {
+      if (installing.state === 'installed' || installing.state === 'redundant') finishOnce();
+    }, MANUAL_UPDATE_INSTALL_TIMEOUT_MS);
   };
 
   // update() resolving does NOT guarantee .installing is already populated by the time the
