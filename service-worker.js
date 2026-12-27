@@ -6,7 +6,7 @@
 // otherwise unused - its only job is making this file's own bytes change whenever precached
 // content changes, since the browser's update check only ever byte-compares THIS file,
 // never anything pulled in via importScripts() (like sw-precache-manifest.js).
-const BUILD_ID = '174ae9c826743865';
+const BUILD_ID = '4f6174a517478968';
 importScripts('./sw-precache-manifest.js');
 
 const CACHE_NAME = `spider-precache-${self.PRECACHE_VERSION}`;
@@ -53,9 +53,12 @@ self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
   // Lets the page show exactly which build is actually running - the source of truth for
   // "did the update really take", rather than inferring it from whether the update banner
-  // happens to still be showing.
+  // happens to still be showing. Includes this worker's own URL list (not just its version)
+  // so a page checking offline-readiness can validate a cache against the manifest that's
+  // actually paired with it, rather than the page's own possibly-stale copy from whenever it
+  // loaded - see checkOfflineReady in ui/main.js.
   if (event.data?.type === 'GET_VERSION') {
-    event.ports[0]?.postMessage({ version: self.PRECACHE_VERSION });
+    event.ports[0]?.postMessage({ version: self.PRECACHE_VERSION, urls: self.PRECACHE_URLS });
   }
 });
 

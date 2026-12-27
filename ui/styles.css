@@ -1041,7 +1041,8 @@ html, body {
 #saveDefaultsButton,
 #installButton,
 #updateNowButton,
-#checkForUpdatesButton {
+#checkForUpdatesButton,
+#copyBugReportButton {
   border: 1px solid var(--brass);
   background: var(--brass);
   color: var(--felt-deep);
@@ -1404,7 +1405,8 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 #settingsPanel #saveDefaultsButton,
 #settingsPanel #installButton,
 #settingsPanel #checkForUpdatesButton,
-#settingsPanel #updateNowButton {
+#settingsPanel #updateNowButton,
+#settingsPanel #copyBugReportButton {
   min-height: 42px;
   padding: .45rem .75rem;
   border-radius: 8px;
@@ -1413,11 +1415,13 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 }
 #settingsPanel #saveDefaultsButton { width: 100%; color: #18262c; }
 #settingsPanel #installButton,
-#settingsPanel #checkForUpdatesButton {
+#settingsPanel #checkForUpdatesButton,
+#settingsPanel #copyBugReportButton {
   background: var(--settings-control);
   border-color: #70818a;
   color: var(--ivory);
 }
+#settingsPanel #copyBugReportButton { margin-top: .5rem; }
 #settingsPanel #updateNowButton { flex: 0 0 auto; color: #18262c; }
 #settingsPanel #updateAvailableRow {
   padding: .55rem .65rem;
@@ -1447,7 +1451,7 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   outline-offset: 2px;
 }
 @media (hover: hover) {
-  #settingsPanel :is(#closeSettingsButton, #installButton, #checkForUpdatesButton, .hotkeyButton):hover {
+  #settingsPanel :is(#closeSettingsButton, #installButton, #checkForUpdatesButton, #copyBugReportButton, .hotkeyButton):hover {
     background: var(--settings-control-hover);
   }
   #settingsPanel .settingsSegments button:not([aria-pressed="true"]):hover {

@@ -194,6 +194,7 @@ const buildVersionText = document.getElementById('buildVersionText');
 const updateAvailableRow = document.getElementById('updateAvailableRow');
 const updateNowButton = document.getElementById('updateNowButton');
 const checkForUpdatesButton = document.getElementById('checkForUpdatesButton');
+const copyBugReportButton = document.getElementById('copyBugReportButton');
 const installButton = document.getElementById('installButton');
 const installInfoDialogEl = document.getElementById('installInfoDialog');
 const installInfoBackdropEl = document.getElementById('installInfoBackdrop');
@@ -1832,8 +1833,25 @@ function handleCardTap(columnIndex, cardIndex) {
     flashNoLegalMove(columnIndex, cardIndex);
     return undefined;
   }
+  // A card already sitting on a same-suit, in-order, FACE-UP predecessor (continuing a visible
+  // movable run) is already at the best possible destination there is - scoreDestination against
+  // the column beneath it (i.e. as if it were its own candidate "destination") makes that
+  // comparable to every real candidate. Without this check, a tap would relocate an already
+  // well-placed card to a strictly worse spot just because that's the best of the OTHER columns,
+  // and - since the card's own column can never be its own destination (to === from is always
+  // excluded) - the re-tap cycle below could never discover its way back once it had. The
+  // predecessor's faceUp must be checked explicitly (unlike every other scoreDestination call,
+  // which only ever sees a column's real exposed top) - a few cards into a fresh deal, the card
+  // directly beneath the exposed one is still face-down, and its hidden suit must never count.
+  const column = gameState.columns[columnIndex];
+  const predecessor = cardIndex > 0 ? column[cardIndex - 1] : null;
+  const currentScore = predecessor?.faceUp ? scoreDestination(tappedCard, column.slice(0, cardIndex)) : 0;
   const preMoveState = gameState;
   const ranked = rankDestinations(gameState, candidateMoves);
+  if (currentScore >= scoreDestination(tappedCard, gameState.columns[ranked[0].to])) {
+    flashNoLegalMove(columnIndex, cardIndex);
+    return undefined;
+  }
   commitMove(ranked[0]);
   lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves: ranked, moveIndex: 0, committedAt: Date.now() };
   return ranked[0];
@@ -3200,20 +3218,21 @@ async function onInstallButtonClick() {
   openInstallInfo();
 }
 
-// Asks the service worker that's ACTUALLY in control right now what version it is, rather
-// than trusting window.PRECACHE_VERSION (this page's own script tag - frozen at whatever
-// moment this exact page loaded it, which can go stale if the controller later changes
-// without this page itself reloading, e.g. clients.claim() grabbing a second open tab) -
-// the one honest way to verify what's really running, instead of inferring it from a
-// value that isn't guaranteed to track the live controller.
-function queryControllerVersion() {
+// Asks the service worker that's ACTUALLY in control right now what version (and URL
+// manifest) it's running, rather than trusting window.PRECACHE_VERSION/PRECACHE_URLS - this
+// page's own script tags, frozen at whatever moment this exact page loaded them, which can
+// go stale if the controller later changes without this page itself reloading (e.g.
+// clients.claim() grabbing a second open tab/window on an update triggered elsewhere) - the
+// one honest way to find out what's really running, instead of inferring it from values that
+// aren't guaranteed to track the live controller.
+function queryController() {
   return new Promise((resolve) => {
     if (!navigator.serviceWorker.controller) {
       resolve(null);
       return;
     }
     const channel = new MessageChannel();
-    channel.port1.onmessage = (event) => resolve(event.data?.version ?? null);
+    channel.port1.onmessage = (event) => resolve(event.data ?? null);
     navigator.serviceWorker.controller.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
     setTimeout(() => resolve(null), 1000); // an old/unresponsive worker shouldn't hang this forever
   });
@@ -3224,25 +3243,27 @@ async function refreshBuildVersion() {
     buildVersionText.textContent = '';
     return;
   }
-  const version = await queryControllerVersion();
-  buildVersionText.textContent = version ? `Build: ${version}` : '';
+  const info = await queryController();
+  buildVersionText.textContent = info?.version ? `Build: ${info.version}` : '';
 }
 
 // True only once the exact set of files the ACTIVE controller precached is actually sitting
 // in Cache Storage - not merely "a service worker is active" (install, the step that
-// populates the cache, and activate are separate lifecycle events), and keyed off the live
-// controller's own version (see queryControllerVersion above) rather than this page's
-// possibly-stale window.PRECACHE_VERSION, which would check a cache name that doesn't match
-// reality and report "not ready" forever.
+// populates the cache, and activate are separate lifecycle events). Both the version (the
+// cache name) and the URL list checked against it come from that SAME live query
+// (queryController above), rather than this page's own possibly-stale window.PRECACHE_* -
+// using the page's copy for either one risks comparing a live cache against the wrong
+// manifest (a real, different version's URL set) and reporting "not ready" forever even
+// though the actual live cache is complete.
 async function checkOfflineReady() {
   if (!('caches' in window)) return false;
   try {
-    const version = await queryControllerVersion();
-    if (!version) return false;
-    const cache = await caches.open(`spider-precache-${version}`);
+    const info = await queryController();
+    if (!info?.version || !info.urls) return false;
+    const cache = await caches.open(`spider-precache-${info.version}`);
     const keys = await cache.keys();
     const cached = new Set(keys.map(key => key.url));
-    return window.PRECACHE_URLS?.every(url => cached.has(new URL(url, document.baseURI).href)) ?? false;
+    return info.urls.every(url => cached.has(new URL(url, document.baseURI).href));
   } catch {
     return false;
   }
@@ -3465,6 +3486,44 @@ async function onCheckForUpdatesClick() {
   settleTimer = setTimeout(finishOnce, MANUAL_UPDATE_CHECK_SETTLE_MS);
 }
 
+// Bundles everything needed to reproduce a reported bug - the exact saved board (the same
+// blob persistGameSession writes, decodable with decodeSession from a seed alone, so no card
+// is ever actually a secret - it's just IDs plus face-up/down bits), plus settings and basic
+// environment info - into one copyable blob. A phone has no devtools to go pull this out of
+// localStorage by hand, so this is the only practical way a player can hand it over at all.
+async function onCopyBugReportClick() {
+  const report = {
+    generatedAt: new Date().toISOString(),
+    buildVersion: buildVersionText.textContent || null,
+    offlineStatus: offlineStatusText.textContent || null,
+    userAgent: navigator.userAgent,
+    viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+    gameSession: localStorage.getItem(GAME_SESSION_STORAGE_KEY) || null,
+    settings: localStorage.getItem(SETTINGS_STORAGE_KEY) || null,
+    elapsedSeconds: localStorage.getItem(ELAPSED_STORAGE_KEY) || null,
+  };
+  const text = JSON.stringify(report, null, 2);
+
+  copyBugReportButton.disabled = true;
+  const originalLabel = copyBugReportButton.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    copyBugReportButton.textContent = 'Copied!';
+  } catch {
+    // No Clipboard API (e.g. a non-secure-context dev server reached by LAN IP - see
+    // PWA-TESTING.md's "Known limitations") - a prompt's text field is still selectable and
+    // copyable by hand on every platform, including a phone with no devtools at all.
+    prompt('Copy this bug report:', text);
+    copyBugReportButton.textContent = originalLabel;
+    copyBugReportButton.disabled = false;
+    return;
+  }
+  setTimeout(() => {
+    copyBugReportButton.textContent = originalLabel;
+    copyBugReportButton.disabled = false;
+  }, 2000);
+}
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
@@ -3563,6 +3622,7 @@ installInfoCloseButton.addEventListener('click', closeInstallInfo);
 installInfoBackdropEl.addEventListener('click', createArmedAction(() => flashArmPulse(installInfoDialogEl), closeInstallInfo));
 updateNowButton.addEventListener('click', onUpdateNowClick);
 checkForUpdatesButton.addEventListener('click', onCheckForUpdatesClick);
+copyBugReportButton.addEventListener('click', onCopyBugReportClick);
 
 // Column width and available height both depend on the viewport - recompute the overlap
 // (not a full re-render) when it changes, e.g. rotating a phone or resizing a window.
