@@ -580,6 +580,15 @@ html, body {
 #hintButton {
   position: fixed;
   bottom: clamp(0.5rem, 2vh, 1.25rem);
+  /* svh (the viewport's smallest possible size, with the browser's own chrome fully expanded)
+     instead of plain vh - position:fixed elements sized/placed off plain vh visibly jiggle on
+     iOS Safari right after a reload (e.g. the in-app "Update Now" flow), since vh tracks the
+     browser's address/toolbar as it animates between expanded and collapsed; svh never
+     changes, so there's nothing to animate. Declared after the vh version (not replacing it)
+     so a browser that doesn't understand svh just keeps the vh value instead of discarding the
+     whole declaration - same fallback pattern as the dvh/vh pair already used for
+     .settingsPanel's max-height below. */
+  bottom: clamp(0.5rem, 2svh, 1.25rem);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -587,9 +596,13 @@ html, body {
   justify-content: center;
   gap: 0.1rem;
   /* Sized from whichever of width or height is tighter - a short landscape phone and a
-     narrow portrait phone need to shrink this for different reasons, so both get checked. */
+     narrow portrait phone need to shrink this for different reasons, so both get checked.
+     Only the vh term needs an svh counterpart - vw isn't affected by iOS's chrome collapsing
+     (that only ever changes available height, never width). */
   width: clamp(56px, min(16vw, 20vh), 112px);
+  width: clamp(56px, min(16vw, 20svh), 112px);
   height: clamp(56px, min(16vw, 20vh), 112px);
+  height: clamp(56px, min(16vw, 20svh), 112px);
   border-radius: 22%;
   border: none;
   background: var(--brass);
@@ -597,6 +610,7 @@ html, body {
   font: inherit;
   font-weight: 700;
   font-size: clamp(2rem, min(9vw, 11vh), 3.9rem);
+  font-size: clamp(2rem, min(9vw, 11svh), 3.9rem);
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
@@ -1492,8 +1506,12 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   .completedSlot { width: 14px; }
 }
 @media (orientation: portrait) {
+  /* Same svh-after-vh fallback pattern as the base #undoButton/#hintButton rule above, and for
+     the same reason extended to #solutionPlayPauseButton (same fixed-position, vh-sized family). */
   #undoButton, #hintButton { height: clamp(54px, min(18vw, 10vh), 96px); font-size: clamp(32px, min(11vw, 6vh), 58px); }
+  #undoButton, #hintButton { height: clamp(54px, min(18vw, 10svh), 96px); font-size: clamp(32px, min(11vw, 6svh), 58px); }
   #solutionPlayPauseButton { height: clamp(54px, min(19vw, 11vh), 90px); font-size: clamp(32px, min(11vw, 6vh), 58px); }
+  #solutionPlayPauseButton { height: clamp(54px, min(19vw, 11svh), 90px); font-size: clamp(32px, min(11vw, 6svh), 58px); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
