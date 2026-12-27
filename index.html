@@ -155,6 +155,52 @@
           <input type="checkbox" id="fourColorCheckbox" class="bigCheckbox">
           Four colors
         </label>
+        <label class="checkboxRow">
+          <input type="checkbox" id="personalPhotosCheckbox" class="bigCheckbox">
+          Personalize face cards
+        </label>
+        <div class="personalPhotosPanel" id="personalPhotosPanel" hidden>
+          <div class="photoSlots">
+            <div class="photoSlot">
+              <div class="photoSlotThumbWrap">
+                <button type="button" class="photoSlotThumb" id="photoSlotThumbJ" aria-label="Jack photo">
+                  <img alt="" id="photoSlotImgJ" hidden>
+                  <span class="photoSlotPlaceholder" id="photoSlotPlaceholderJ">Jack</span>
+                </button>
+                <button type="button" class="photoSlotDelete" id="photoSlotDeleteJ" aria-label="Delete Jack photo" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3a1 1 0 0 0-1 1v1H4v2h16V5h-4V4a1 1 0 0 0-1-1H9ZM6 9l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12H6Z"/></svg>
+                </button>
+              </div>
+              <button type="button" class="photoSlotReplace" id="photoSlotReplaceJ" hidden>Replace</button>
+            </div>
+            <div class="photoSlot">
+              <div class="photoSlotThumbWrap">
+                <button type="button" class="photoSlotThumb" id="photoSlotThumbQ" aria-label="Queen photo">
+                  <img alt="" id="photoSlotImgQ" hidden>
+                  <span class="photoSlotPlaceholder" id="photoSlotPlaceholderQ">Queen</span>
+                </button>
+                <button type="button" class="photoSlotDelete" id="photoSlotDeleteQ" aria-label="Delete Queen photo" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3a1 1 0 0 0-1 1v1H4v2h16V5h-4V4a1 1 0 0 0-1-1H9ZM6 9l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12H6Z"/></svg>
+                </button>
+              </div>
+              <button type="button" class="photoSlotReplace" id="photoSlotReplaceQ" hidden>Replace</button>
+            </div>
+            <div class="photoSlot">
+              <div class="photoSlotThumbWrap">
+                <button type="button" class="photoSlotThumb" id="photoSlotThumbK" aria-label="King photo">
+                  <img alt="" id="photoSlotImgK" hidden>
+                  <span class="photoSlotPlaceholder" id="photoSlotPlaceholderK">King</span>
+                </button>
+                <button type="button" class="photoSlotDelete" id="photoSlotDeleteK" aria-label="Delete King photo" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3a1 1 0 0 0-1 1v1H4v2h16V5h-4V4a1 1 0 0 0-1-1H9ZM6 9l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12H6Z"/></svg>
+                </button>
+              </div>
+              <button type="button" class="photoSlotReplace" id="photoSlotReplaceK" hidden>Replace</button>
+            </div>
+          </div>
+          <p class="hint photoSlotsError" id="photoSlotsError" hidden></p>
+          <input type="file" accept="image/*" id="photoFileInput" hidden>
+        </div>
       </section>
 
       <section>
@@ -290,6 +336,35 @@
   </div>
   <div id="installInfoBackdrop" class="settingsBackdrop" hidden></div>
 
+  <div id="photoCropDialog" class="settingsPanel confirmDialog photoCropDialog" hidden role="dialog" aria-modal="true" aria-labelledby="photoCropTitle">
+    <h2 id="photoCropTitle" class="photoCropTitle">Position photo</h2>
+    <div class="photoCropStage">
+      <canvas id="photoCropCanvas"></canvas>
+    </div>
+    <div class="settingsRow photoCropZoomRow">
+      Zoom
+      <input type="range" id="photoCropZoom" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+    </div>
+    <div class="photoCropToolActions">
+      <button type="button" id="photoCropRotateButton">Rotate</button>
+      <button type="button" id="photoCropResetButton">Reset</button>
+    </div>
+    <div class="photoCropPreviewRow">
+      <span class="photoCropPreviewLabel">Preview</span>
+      <div class="photoCropPreview" id="photoCropPreview"></div>
+    </div>
+    <p class="hint photoCropError" id="photoCropError" hidden></p>
+    <div class="confirmActions">
+      <button id="photoCropUseButton" class="confirmOk">Use photo</button>
+      <button id="photoCropCancelButton">Cancel</button>
+    </div>
+  </div>
+  <div id="photoCropBackdrop" class="settingsBackdrop" hidden></div>
+
+  <!-- Deliberately AFTER photoCropDialog in source order - showConfirm() (e.g. the delete-
+       photo confirmation, triggered from inside the still-open crop dialog) needs to stack
+       on top of it, and both share the same .confirmDialog stacking context/z-index, so DOM
+       order is what actually decides which one paints on top. -->
   <div id="confirmDialog" class="settingsPanel confirmDialog" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirmMessage">
     <p id="confirmMessage" role="status"></p>
     <div class="confirmActions">
@@ -368,7 +443,7 @@
 
       // Main.js continues to open/close the panel and handle backdrop clicks.
       // Resync on open, after main.js may have restored saved values.
-      const otherModalVisible = () => ['installInfoDialog', 'confirmDialog']
+      const otherModalVisible = () => ['installInfoDialog', 'confirmDialog', 'photoCropDialog']
         .some(id => { const dialog = document.getElementById(id); return dialog && !dialog.hidden; });
       new MutationObserver(() => {
         opener.setAttribute('aria-expanded', String(!panel.hidden));

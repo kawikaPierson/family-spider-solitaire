@@ -61,6 +61,11 @@ class Element extends EventTarget {
   getBoundingClientRect(){
     if(this.id==='board')return rect(0,100,390,590);
     if(this.className.includes('column'))return rect(6+(Number(this.dataset.column)%5)*76,100+Math.floor(Number(this.dataset.column)/5)*300,72,280);
+    // The real ghost is position:fixed and follows the pointer via inline left/top (see
+    // buildDragGhost/onBoardPointerMove) - reflecting that here is what lets a simulated drag's
+    // actual drop point reach dropTarget(), instead of every drag silently landing nowhere.
+    if(this.className.includes('dragGhost'))return rect(parseFloat(this.style.left)||0,parseFloat(this.style.top)||0,parseFloat(this.style.width)||72,101);
+    if(this.className.includes('card')&&this.parent?.className?.includes('dragGhost'))return this.parent.getBoundingClientRect();
     if(this.className.includes('card')&&this.parent){const r=this.parent.getBoundingClientRect();return rect(r.left,r.top+Number(this.dataset.cardIndex)*16,72,101);}
     if(this.id==='stock')return rect(45,50,68,46);
     return rect(0,705,80,75);
@@ -102,7 +107,12 @@ test('UI startup, selective redraw, deck invalidation, orientation, stock, undo,
   t.after(()=>{document.visibilityState='hidden';document.hidden=true;document.dispatchEvent(new Event('visibilitychange'));});
   assert.equal(board.children.length,10);
   const button=byId('newGameButton');
-  assert.equal(button.textContent,'New Game');
+  // The top-bar button is now a static "Game" label that opens a menu/dialog - it no longer
+  // toggles between "New Game"/"Give Up" itself (that distinction moved into the dialog: see
+  // confirmOkButton below) based on whether an attempt is in progress - undoButton.disabled
+  // is what reflects that now. (This harness only captures each element's opening tag, never
+  // static inner text, so there's nothing here to usefully assert about the button's own
+  // fixed label - only index.html itself is the source of truth for that.)
   assert.equal(byId('showSolutionButton'),undefined);
   const choices=()=>{
     button.click();
@@ -123,13 +133,19 @@ test('UI startup, selective redraw, deck invalidation, orientation, stock, undo,
   assert.equal(stateKey(session().gameState),stateKey(root));
   assert.equal(document.body.querySelector('.dragGhost'),null);
   pointer(card,'pointerdown',r.left+15,r.top+4);
+  // The ghost starts out exactly where the real card was (see buildDragGhost/beginDrag - the
+  // grab offset is captured from whichever move first confirms 'drag' intent), so the first
+  // move here only needs to clear dragSlop to confirm the drag - same as a real gesture's own
+  // first few pixels of movement - and a SEPARATE later move is what actually carries it to
+  // the destination before release.
+  pointer(board,'pointermove',r.left+15+20,r.top+4);
   pointer(board,'pointermove',dest.left+25,dest.top+30);
   pointer(board,'pointerup',dest.left+25,dest.top+30);
   assert.equal(stateKey(session().gameState),stateKey(applyMove(root,move)));
   for(let i=0;i<10;i++)assert.equal(board.children[i].firstElementChild===first[i],i!==move.from&&i!==move.to);
-  assert.equal(button.textContent,'Give Up');
+  assert.equal(byId('undoButton').disabled,false); // an attempt is now in progress - see the comment above
   byId('undoButton').click();
-  assert.equal(button.textContent,'New Game');
+  assert.equal(byId('undoButton').disabled,true); // undo cleared it back to a fresh deal
   assert.equal(stateKey(session().gameState),stateKey(root));
   byId('faceDeckSelect').value='aiSimplifiedLarge';
   byId('faceDeckSelect').dispatchEvent(new Event('change'));
@@ -187,7 +203,7 @@ test('UI startup, selective redraw, deck invalidation, orientation, stock, undo,
     terminate(){this.terminated=true;}
   };
   const attempted=stateKey(session().gameState);
-  assert.equal(button.textContent,'Give Up');
+  assert.equal(byId('undoButton').disabled,false); // an attempt is now in progress - see the comment above
   choices();
   byId('confirmCancelButton').click();await wait(0);
   assert.equal(stateKey(session().gameState),attempted);
@@ -213,7 +229,6 @@ test('UI startup, selective redraw, deck invalidation, orientation, stock, undo,
   job.onmessage({data:{type:'solution',certificate:entry.certificate}});
   await wait(0);
   assert.ok(byId('confirmDialog').hidden);
-  assert.equal(button.textContent,'New Game');
   choices();
   byId('confirmCancelButton').click();await wait(0);
   assert.equal(session().history.length,0);
@@ -233,21 +248,21 @@ test('UI startup, selective redraw, deck invalidation, orientation, stock, undo,
   assert.equal(session().replayIndex,undefined);
   assert.equal(session().history.length,0);
   assert.equal(stateKey(session().gameState),stateKey(root));
-  assert.equal(button.textContent,'New Game');
-  // Untouched deal (no moves yet, not won, not replaying) has nothing to confirm away
-  // from - New Game just deals immediately, with no dialog and no Show Solution offered.
+  // Untouched deal (no moves yet, not won, not replaying) still opens the same Game menu
+  // (it's a static menu now, not a smart single-action button) - but has nothing to restart
+  // or replay, so New Game is the only real choice in it.
   const untouchedSeed=session().gameState.seed;
-  button.click();
+  choices();
+  assert.ok(byId('restartButton').hidden);
+  byId('confirmOkButton').click();await wait(0);
   assert.ok(byId('confirmDialog').hidden);
   assert.equal(session().replayIndex,undefined);
   assert.equal(session().history.length,0);
   assert.notEqual(session().gameState.seed,untouchedSeed);
-  assert.equal(button.textContent,'New Game');
   // Reopen a winning save. A win is not an abandoned attempt.
   const win=knownSolution.winningPath.reduce(applyMove,root);
   mem.set(savedKey,encodeSession({gameState:win,history:[root],knownSolution,elapsedSeconds:100}));
   await import('../ui/main.js?won');
-  assert.equal(button.textContent,'New Game');
   assert.match(byId('status').textContent,/You win/);
   assert.equal(byId('undoButton').hidden,false);
 });

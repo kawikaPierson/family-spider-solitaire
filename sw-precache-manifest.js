@@ -1,4 +1,4 @@
-self.PRECACHE_VERSION = "20ef9867a392f0ce";
+self.PRECACHE_VERSION = "174ae9c826743865";
 self.PRECACHE_URLS = [
   "./",
   "./sw-precache-manifest.js",
@@ -477,6 +477,7 @@ self.PRECACHE_URLS = [
   "./index.html",
   "./manifest.webmanifest",
   "./ui/audioAdapter.js",
+  "./ui/facePhotos.js",
   "./ui/gesture.js",
   "./ui/main.js",
   "./ui/solvabilityWorker.js",

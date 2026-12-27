@@ -3,9 +3,15 @@
 // moves. All game-session bookkeeping that ISN'T part of the rules themselves - undo
 // history, drag state, hotkeys - lives here, not in the engine.
 import { createGame, canDeal, legalMoves, applyMove, dealStock, isWon, isPickupStart, CARDS_PER_SUIT } from '../engine/spiderEngine.js';
-import { FACE_DECKS, cardArtPath, faceDeckArtWidthPercent } from '../assets/cardArt/faceDeckRegistry.js';
+import { FACE_DECKS, findFaceDeck, cardArtPath, faceDeckArtWidthPercent } from '../assets/cardArt/faceDeckRegistry.js';
 import { CARD_BACKS, backArtPath, randomizableBacks } from '../assets/cardArt/backRegistry.js';
 import { selectPalette, applySuitInk } from './suitPalette.js';
+import {
+  rankIdFor, getPhotoRecord, putPhotoRecord, deletePhotoRecord,
+  defaultCrop, coverCropRect, frameAspectFor, prepareSourceImage, getPersonalFaceUrl,
+  getPersonalFaceUrlSync, warmPersonalFaceCache,
+  getSlotThumbnailUrl, renderPreviewSvgText, rotateBitmapToCanvas, getPhotosVersion,
+} from './facePhotos.js';
 import { encodeSession, decodeSession, solutionFor } from '../engine/session.js';
 import { playSound, playRandomSound } from './audioAdapter.js';
 import {
@@ -77,6 +83,9 @@ let appearance = {
   // it themselves. Only matters once suitCount is 4 (see updateFourColorVisibility) - clubs
   // and diamonds don't exist at 1 or 2 suits.
   fourColor: true,
+  // Off by default - the photos themselves live in IndexedDB (see ui/facePhotos.js), not here,
+  // so turning this off never discards them, it just stops rendering them.
+  personalPhotosEnabled: false,
   back: 'spider-silk',
   handedness: 'right',
   portraitSingleRow: false, // default: split the portrait tableau into two rows of five
@@ -145,6 +154,20 @@ const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const fourColorCheckbox = document.getElementById('fourColorCheckbox');
 const fourColorRow = document.getElementById('fourColorRow');
+const personalPhotosCheckbox = document.getElementById('personalPhotosCheckbox');
+const personalPhotosPanel = document.getElementById('personalPhotosPanel');
+const photoSlotsErrorEl = document.getElementById('photoSlotsError');
+const photoFileInput = document.getElementById('photoFileInput');
+const photoCropDialogEl = document.getElementById('photoCropDialog');
+const photoCropBackdropEl = document.getElementById('photoCropBackdrop');
+const photoCropCanvas = document.getElementById('photoCropCanvas');
+const photoCropZoomSlider = document.getElementById('photoCropZoom');
+const photoCropRotateButton = document.getElementById('photoCropRotateButton');
+const photoCropResetButton = document.getElementById('photoCropResetButton');
+const photoCropCancelButton = document.getElementById('photoCropCancelButton');
+const photoCropUseButton = document.getElementById('photoCropUseButton');
+const photoCropPreviewEl = document.getElementById('photoCropPreview');
+const photoCropErrorEl = document.getElementById('photoCropError');
 const backSelect = document.getElementById('backSelect');
 const handednessSelect = document.getElementById('handednessSelect');
 const suitCountSelect = document.getElementById('suitCountSelect');
@@ -426,7 +449,6 @@ async function openGameChoices(stuck = false) {
   onBoardPointerCancel();
   const message = stuck ? 'No productive moves or deals remain. Choose what to do next.' :
     solutionReplayState !== 'idle' ? 'Leave the solution replay?' :
-    isWon(gameState) ? 'You won! Play again or see how the solver won this deal.' :
     '';
   const answer = await showConfirm(message, { gameChoices:true });
   if (answer === 'confirm') return startNewGame();
@@ -465,6 +487,7 @@ function resetAttempt() {
   suppressStuckPrompt = false;
   stopTimerTick();
   elapsedSeconds = 0;
+  resetCardSizingHighWaterMark();
   animateInitialDeal();
 }
 
@@ -1232,18 +1255,35 @@ function rankDestinations(state, candidateMoves) {
 
 function faceImage(rank, suit, alt) {
   const img = document.createElement('img');
+  const personalizing = appearance.personalPhotosEnabled && rankIdFor(rank);
   // Court cards' source art is the one case heavy enough (multi-hundred-KB to multi-MB
   // autotraced illustrations) to need a smaller pre-rendered replacement on touch devices -
-  // see faceDeckRegistry.js's cardArtPath preferMobile option. Four colors needs the real
-  // SVG to recolor, so it always wins over the mobile swap, on every device.
-  const preferMobile = isCoarsePointerDevice() && !appearance.fourColor;
+  // see faceDeckRegistry.js's cardArtPath preferMobile option. Four colors needs the real SVG
+  // to recolor, and a personalized photo needs it to splice the portrait window into, so both
+  // always win over the mobile swap, on every device.
+  const preferMobile = isCoarsePointerDevice() && !appearance.fourColor && !personalizing;
   const path = cardArtPath(appearance.faceDeck, rank, suit, { preferMobile });
   img.className = 'cardArt';
   img.draggable = false;
   img.alt = alt;
-  img.src = path;
   img.style.width = faceDeckArtWidthPercent(appearance.faceDeck) + '%';
-  if (appearance.fourColor) {
+  // getPersonalFaceUrl already applies Four colors' own recoloring internally when it
+  // composites a photo in, so this replaces the applySuitInk call below rather than stacking
+  // with it. A personalized rank's composite is warmed into a synchronous cache right when its
+  // photo is saved (see warmPersonalFaceCache), so the common case sets img.src to its final
+  // value immediately below, with no intermediate paint of the plain art - every move/undo
+  // rebuilds this element from scratch, and that intermediate frame is what used to flash.
+  const syncUrl = personalizing && getPersonalFaceUrlSync(appearance.faceDeck, rank, suit, appearance.fourColor);
+  img.src = syncUrl || path;
+  if (personalizing && !syncUrl) {
+    // Not warmed yet (a photo saved before this rank/deck/four-color combination was ever
+    // displayed, or the cache was just cleared) - fall back to the plain art above, then swap
+    // in once the async composite resolves. Resolves to null when there's no stored photo for
+    // this rank, which is what makes a missing photo show the original illustration.
+    getPersonalFaceUrl(appearance.faceDeck, rank, suit, appearance.fourColor).then(url => {
+      if (url && img.isConnected) img.src = url;
+    });
+  } else if (!personalizing && appearance.fourColor) {
     const deck = FACE_DECKS.find(d => d.id === appearance.faceDeck);
     applySuitInk(img, path, suit, deck?.theme === 'dark');
   }
@@ -1411,7 +1451,12 @@ function renderBoard() {
   // About to tear down every card element - any peek's elements would be stale/detached,
   // and restoring a doomed element's margin would be pointless anyway.
   discardPeekState();
-  const style = appearance.faceDeck + ':' + appearance.fourColor + ':' + resolveBackId(appearance.back, gameState.seed);
+  // personalPhotosEnabled/getPhotosVersion() ride along here (rather than a separate check)
+  // so a photo edit, removal, or the toggle itself invalidates this memoization exactly like
+  // any other appearance change already does - without it, renderBoard() would only ever pick
+  // up a photo change on a full reload, since nothing else in `style` or gameState moves.
+  const style = appearance.faceDeck + ':' + appearance.fourColor + ':' + resolveBackId(appearance.back, gameState.seed) +
+    ':' + appearance.personalPhotosEnabled + ':' + getPhotosVersion();
   const columns = gameState.columns;
   if (!boardEl.children.length) {
     columns.forEach((_, index) => {
@@ -1462,11 +1507,19 @@ const HARD_FLOOR_PX = 5; // absolute last resort, only to dodge literal offscree
 // sequence and aren't part of what you could actually pick up (see the "notMovable" dimming
 // in buildCardElement, which uses this same check). Every suffix of the real run is itself
 // a valid pickup, so the first index isPickupStart agrees with is the run's own top card.
+//
+// "topGapCount" covers every face-up gap from the first stranded card (if any) down through
+// the one that exposes the run's own top card - every one of THOSE needs to stay individually
+// legible, because nothing else implies their identity. Only gaps strictly inside the
+// movable run itself (interiorFu) can compress hard, since once you can read the run's own
+// top card and suit, every card below it is implied by straight descending order - a stranded
+// card enjoys no such guarantee, and neither does any other stranded card above it.
 function countStepTypes(column, runStartIndex) {
   const faceDownCount = column.findIndex((card) => card.faceUp);
   const fd = faceDownCount < 0 ? 0 : faceDownCount;
   const fu = Math.max(0, column.length - 1 - fd);
-  const topGapCount = runStartIndex < column.length - 1 ? 1 : 0;
+  const protectedCount = Math.max(0, runStartIndex - fd) + (runStartIndex < column.length - 1 ? 1 : 0);
+  const topGapCount = Math.min(protectedCount, fu);
   const interiorFu = fu - topGapCount;
   return { fd, topGapCount, interiorFu };
 }
@@ -1477,17 +1530,18 @@ function countStepTypes(column, runStartIndex) {
 // 2. Keep every face-up gap at its default (maximize it) and let face-down absorb the
 //    compression, down to (but not below) face-down's own minimum sliver - identity doesn't
 //    matter on a hidden card, only that it's there, so it's the cheapest thing to compress.
-// 3. Face-down is maxed out; shrink EVERY face-up gap together, uniformly - top-of-run and
-//    interior cards getting the exact same size - down toward the top card's own floor.
-//    Nothing is singled out yet: the whole run just gets gradually tighter as one.
-// 4. Shrinking uniformly any further would push everything below the top card's floor -
-//    hold the top-of-run gap there permanently from this point on, and let interior cards
-//    keep absorbing compression alone, well below ordinary legibility (their identity is
-//    implied by the run, unlike the top card's).
-// 5. Only if even that doesn't fit: breach the top-of-run floor too, rather than let the
-//    column run off the bottom of the screen - but never below a tiny absolute floor.
-//    Everything else has already been squeezed to its own minimum first, so this should
-//    practically never fire.
+// 3. Face-down is maxed out; shrink EVERY face-up gap together, uniformly - protected
+//    (stranded + run-top) and interior cards getting the exact same size - down toward the
+//    protected tier's own floor. Nothing is singled out yet: the whole run just gets
+//    gradually tighter as one.
+// 4. Shrinking uniformly any further would push every protected card below its own floor -
+//    hold all of those there permanently from this point on, and let interior cards keep
+//    absorbing compression alone, well below ordinary legibility (their identity is implied
+//    by the run, unlike any protected card's).
+// 5. Only if even that doesn't fit: breach the protected floor too, rather than let the
+//    column run off the bottom of the screen - split evenly across every protected gap,
+//    never below a tiny absolute floor. Everything else has already been squeezed to its
+//    own minimum first, so this should practically never fire.
 function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
   const { fd, topGapCount, interiorFu } = countStepTypes(column, runStartIndex);
   const faceDownDefault = cardHeight * FACE_DOWN_DEFAULT_FRACTION;
@@ -1527,15 +1581,22 @@ function computeColumnSteps(column, cardHeight, availableExtra, runStartIndex) {
   }
 
   if (interiorFu > 0) {
-    const neededInterior = (remainingForFaceUp - faceUpTopMin) / interiorFu;
+    const neededInterior = (remainingForFaceUp - faceUpTopMin * topGapCount) / interiorFu;
     if (neededInterior >= faceUpInteriorMin) {
       return { faceDownStep, faceUpTopStep: faceUpTopMin, faceUpInteriorStep: neededInterior };
     }
   }
   const faceUpInteriorStep = interiorFu > 0 ? faceUpInteriorMin : faceUpDefault;
 
-  const neededTop = remainingForFaceUp - interiorFu * faceUpInteriorStep;
-  return { faceDownStep, faceUpTopStep: Math.max(HARD_FLOOR_PX, neededTop), faceUpInteriorStep };
+  // Split whatever's left for the protected gaps evenly across all of them, not just one -
+  // see countStepTypes' doc for why every stranded card gets equal billing with the run's own
+  // top card here. A truly pathological column (far more cards than could ever fit even at
+  // every floor at once) can drive this below HARD_FLOOR_PX on its own - floored against
+  // faceUpInteriorStep too, not just the hard floor, so a protected card never ends up WORSE
+  // off than an interior one once things are already this far past any realistic limit.
+  const neededTopTotal = remainingForFaceUp - interiorFu * faceUpInteriorStep;
+  const faceUpTopStep = Math.max(HARD_FLOOR_PX, faceUpInteriorStep, neededTopTotal / topGapCount);
+  return { faceDownStep, faceUpTopStep, faceUpInteriorStep };
 }
 
 // True when the tableau is currently laid out as two rows of five (the portrait default) -
@@ -1545,6 +1606,13 @@ function isPortraitTwoRowLayout() {
 }
 
 const BOARD_BOTTOM_MARGIN_PX = 16; // a little breathing room above the floating Undo/Hint row
+
+// The longest any column has been so far THIS game/viewport - see its use in
+// applyDynamicOverlap below. Reset wherever a resize would actually be warranted.
+let longestSeenForSizing = 0;
+function resetCardSizingHighWaterMark() {
+  longestSeenForSizing = 0;
+}
 
 // Applies computeColumnSteps()'s result to every column's actual card spacing. Deliberately
 // computed per column: a long pile compresses on its own, but a short column next to it
@@ -1566,9 +1634,17 @@ function applyDynamicOverlap(columnEls) {
   const availableHeight = Math.max(65, room / (isSplit ? 2 : 1));
   // On a wide, short display preserve space for a stack, not just one giant
   // card. When even the hard floor would overflow, scale the board down.
-  const longest = Math.max(...gameState.columns.map(c => c.length));
+  // A high-water mark, not the live value: using the live "longest column right now" directly
+  // means EVERY move anywhere on the board - including ones that only shorten the longest
+  // column, like moving cards off it, or dealing into a column that happens to overtake it
+  // briefly - changes the single global card size every other column also shares, making the
+  // whole board subtly resize on moves that have nothing to do with needing more room. Only
+  // ever tightening (never loosening) this within a game keeps cards sized for the worst case
+  // seen so far and otherwise visually stationary - reset on an actual viewport change or a
+  // fresh deal (see resetCardSizingHighWaterMark), where a resize is actually warranted.
+  longestSeenForSizing = Math.max(longestSeenForSizing, ...gameState.columns.map(c => c.length));
   const maxCardHeight = Math.max(45, Math.min(availableHeight * .65,
-    availableHeight - 5 * Math.max(0, longest - 1)));
+    availableHeight - 5 * Math.max(0, longestSeenForSizing - 1)));
   const gridStyle = getComputedStyle(boardEl);
   const side = parseFloat(gridStyle.paddingLeft) + parseFloat(gridStyle.paddingRight);
   const count = isSplit ? 5 : 10;
@@ -1603,8 +1679,8 @@ function applyDynamicOverlap(columnEls) {
       let step;
       if (!column[cardIndex - 1].faceUp) {
         step = faceDownStep;
-      } else if (cardIndex === runStartIndex + 1) {
-        step = faceUpTopStep; // the one gap that exposes the run's own top card
+      } else if (cardIndex <= runStartIndex + 1) {
+        step = faceUpTopStep; // exposes either a stranded card or the run's own top card - see countStepTypes
       } else {
         step = faceUpInteriorStep;
       }
@@ -2207,6 +2283,11 @@ function showHint() {
   playHintSequence(shown, 0);
 }
 
+// How far the pointer has to actually move before onBoardPointerMove re-examines what's
+// hovered - see its own use/comment below. Comfortably above ordinary sub-pixel jitter from a
+// "held still" mouse or finger, well below dragSlop (an intentional scrub to a new card).
+const HOVER_RECHECK_EPSILON_PX = 3;
+
 // x = column's horizontal center (column widths are uniform, so this is stable); y = the
 // column's top edge rather than its vertical center, since content height (card count)
 // varies column to column but every column in the same grid row shares the same top - a
@@ -2225,7 +2306,8 @@ function onBoardPointerDown(event) {
     column, cardIndex, startX: event.clientX, startY: event.clientY,
     pointerId: event.pointerId, pointerType: event.pointerType, captureEl: boardEl,
     dragging: false, ghost: null, hiddenEls: [], didPeek: false, browsing: false,
-    hoveredEl: el, hoveredCardIndex: cardIndex, hoverOriginX: event.clientX, hoverOriginY: event.clientY
+    hoveredEl: el, hoveredCardIndex: cardIndex, hoverOriginX: event.clientX, hoverOriginY: event.clientY,
+    lastHoverCheckX: event.clientX, lastHoverCheckY: event.clientY,
   };
   pendingPointer = pending;
   if (isPeekableCard(el, column, cardIndex)) {
@@ -2286,28 +2368,43 @@ function onBoardPointerMove(event) {
       return;
     }
     pending.browsing = true;
-    // Only the column the press started in ever gets peeked or picked up for the rest of
-    // this gesture - a pointer position outside it (even briefly, mid-flick, or jumping
-    // straight to a far-off drop target in one event) is ignored entirely rather than
-    // letting elementFromPoint hand the gesture a card in a neighboring column.
-    const pressedColumnEl = boardEl.children[pending.column];
-    const hoveredRaw = document.elementFromPoint(event.clientX, event.clientY)?.closest('.card');
-    const hovered = hoveredRaw && hoveredRaw.closest('.column') === pressedColumnEl ? hoveredRaw : null;
-    // Resets the "how far has the pointer moved horizontally" reference every time what's
-    // actually under it changes - a held-down press can slide across several cards in this
-    // same column, each taking its turn being peeked, without that continuing to count
-    // against the next one's own horizontal-move check below. A hover result outside the
-    // column leaves the last in-column target (initially the pressed card itself) in place.
-    if (hovered && hovered !== pending.hoveredEl) {
-      pending.hoveredEl = hovered;
-      pending.hoverOriginX = event.clientX;
-      pending.hoverOriginY = event.clientY;
-      pending.hoveredCardIndex = Number(hovered.dataset.cardIndex);
-      if (isPeekableCard(hovered, pending.column, pending.hoveredCardIndex)) {
-        setPeekingElement(hovered, pending.column, pending.hoveredCardIndex);
-        pending.didPeek = true;
-      } else {
-        clearPeek();
+    // Only re-examine what's under the pointer once it's actually moved a meaningful amount
+    // since the last time this ran - not on every single pointermove event. A heavily
+    // compressed column (lots of cards) can expose a sliver just a couple of pixels tall per
+    // card, and opening a peek moves its covering card by a lot (back out to full, uncompressed
+    // spacing) - so re-running elementFromPoint unconditionally would pick up either ordinary
+    // sub-pixel pointer jitter OR the peek's own layout change as if the user had scrubbed to a
+    // new card, re-triggering setPeekingElement/clearPeek on an unmoving pointer and producing
+    // a visible shake as it flips back and forth. Real scrubbing to a new card is a much bigger
+    // movement than this, so the guard costs it nothing.
+    const movedEnoughToRecheckHover = Math.abs(event.clientX - pending.lastHoverCheckX) > HOVER_RECHECK_EPSILON_PX ||
+      Math.abs(event.clientY - pending.lastHoverCheckY) > HOVER_RECHECK_EPSILON_PX;
+    if (movedEnoughToRecheckHover) {
+      pending.lastHoverCheckX = event.clientX;
+      pending.lastHoverCheckY = event.clientY;
+      // Only the column the press started in ever gets peeked or picked up for the rest of
+      // this gesture - a pointer position outside it (even briefly, mid-flick, or jumping
+      // straight to a far-off drop target in one event) is ignored entirely rather than
+      // letting elementFromPoint hand the gesture a card in a neighboring column.
+      const pressedColumnEl = boardEl.children[pending.column];
+      const hoveredRaw = document.elementFromPoint(event.clientX, event.clientY)?.closest('.card');
+      const hovered = hoveredRaw && hoveredRaw.closest('.column') === pressedColumnEl ? hoveredRaw : null;
+      // Resets the "how far has the pointer moved horizontally" reference every time what's
+      // actually under it changes - a held-down press can slide across several cards in this
+      // same column, each taking its turn being peeked, without that continuing to count
+      // against the next one's own horizontal-move check below. A hover result outside the
+      // column leaves the last in-column target (initially the pressed card itself) in place.
+      if (hovered && hovered !== pending.hoveredEl) {
+        pending.hoveredEl = hovered;
+        pending.hoverOriginX = event.clientX;
+        pending.hoverOriginY = event.clientY;
+        pending.hoveredCardIndex = Number(hovered.dataset.cardIndex);
+        if (isPeekableCard(hovered, pending.column, pending.hoveredCardIndex)) {
+          setPeekingElement(hovered, pending.column, pending.hoveredCardIndex);
+          pending.didPeek = true;
+        } else {
+          clearPeek();
+        }
       }
     }
     const hdx = event.clientX - pending.hoverOriginX;
@@ -2497,12 +2594,13 @@ function onGlobalKeyDown(event) {
     if (listeningForHotkeyAction) stopListeningForHotkey();
     else if (!confirmDialogEl.hidden) confirmCancelButton.click();
     else if (!installInfoDialogEl.hidden) closeInstallInfo();
+    else if (!photoCropDialogEl.hidden) onPhotoCropCancel();
     else if (!settingsPanelEl.hidden) closeSettings();
     else { pauseSolutionReplay(); cancelHintSequence(); onBoardPointerCancel(); }
     return;
   }
   if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
-  const modal = [confirmDialogEl, installInfoDialogEl, settingsPanelEl].find(el => !el.hidden);
+  const modal = [confirmDialogEl, installInfoDialogEl, photoCropDialogEl, settingsPanelEl].find(el => !el.hidden);
   if (modal && event.key === 'Tab') {
     const controls = Array.from(modal.querySelectorAll('button, input, select')).filter(el => !el.disabled && el.getClientRects().length);
     const first = controls[0], last = controls[controls.length-1];
@@ -2602,6 +2700,9 @@ function populateAppearanceSelects() {
   backgroundSelect.value = appearance.background;
   faceDeckSelect.value = appearance.faceDeck;
   fourColorCheckbox.checked = appearance.fourColor;
+  personalPhotosCheckbox.checked = appearance.personalPhotosEnabled;
+  personalPhotosPanel.hidden = !appearance.personalPhotosEnabled;
+  if (appearance.personalPhotosEnabled) refreshPhotoSlots();
   backSelect.value = appearance.back;
   handednessSelect.value = appearance.handedness;
   portraitSingleRowCheckbox.checked = appearance.portraitSingleRow;
@@ -2631,6 +2732,9 @@ function onBackgroundChange() {
 
 function onFaceDeckChange() {
   appearance = { ...appearance, faceDeck: faceDeckSelect.value, fourColor: fourColorCheckbox.checked };
+  // The slot thumbnails' own cutout shape/crop previews the CURRENT deck's window - keep them
+  // in sync with a style switch made while Settings is still open.
+  if (appearance.personalPhotosEnabled) refreshPhotoSlots();
   render();
 }
 
@@ -2646,6 +2750,367 @@ function updateFourColorVisibility() {
 function onBackChange() {
   appearance = { ...appearance, back: backSelect.value };
   render();
+}
+
+// ---- Personal J/Q/K photos: the toggle/thumbnail slots live here; actual storage, crop math
+// and per-deck compositing all live in ui/facePhotos.js. ----
+const RANK_LABELS = { J: 'Jack', Q: 'Queen', K: 'King' };
+const RANK_ID_TO_NUMBER = { J: 11, Q: 12, K: 13 };
+const PREVIEW_SUIT = 'spades'; // the crop dialog's live preview just needs one representative suit
+
+// One explicit id per slot element (matching every other interactive element in index.html)
+// rather than a class-based query - the project's own lightweight test harness
+// (test/ui.mjs) only ever resolves elements by id.
+const PHOTO_RANK_IDS = ['J', 'Q', 'K'];
+const photoSlotRefs = Object.fromEntries(PHOTO_RANK_IDS.map(rankId => [rankId, {
+  thumb: document.getElementById('photoSlotThumb' + rankId),
+  img: document.getElementById('photoSlotImg' + rankId),
+  placeholder: document.getElementById('photoSlotPlaceholder' + rankId),
+  replace: document.getElementById('photoSlotReplace' + rankId),
+  delete: document.getElementById('photoSlotDelete' + rankId),
+}]));
+
+function onPersonalPhotosToggleChange() {
+  appearance = { ...appearance, personalPhotosEnabled: personalPhotosCheckbox.checked };
+  personalPhotosPanel.hidden = !appearance.personalPhotosEnabled;
+  if (appearance.personalPhotosEnabled) {
+    refreshPhotoSlots();
+    for (const rankId of PHOTO_RANK_IDS) warmPersonalFaceCache(rankId);
+  }
+  render();
+}
+
+function showPhotoSlotsMessage(message) {
+  photoSlotsErrorEl.textContent = message;
+  photoSlotsErrorEl.hidden = false;
+}
+function clearPhotoSlotsMessage() {
+  photoSlotsErrorEl.hidden = true;
+}
+
+// A CSS clip-path tracing the CURRENT deck's own photo window, normalized to fill the slot's
+// box (0-100% in both axes - conveying the shape, e.g. Vector's hourglass, rather than its
+// exact real aspect ratio, which a small square preview has no room to also show accurately).
+// Rect-shaped windows (every deck but Vector) just keep the slot's own plain rounded-rect
+// styling - the clip-path machinery exists for the one shape that's actually irregular.
+function cssClipPathForWindow(photoWindow) {
+  if (photoWindow.shape !== 'clipPolygon') return null;
+  const xs = photoWindow.polygon.map(p => p[0]);
+  const ys = photoWindow.polygon.map(p => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const w = maxX - minX, h = maxY - minY;
+  const points = photoWindow.polygon
+    .map(([x, y]) => `${((x - minX) / w * 100).toFixed(2)}% ${((y - minY) / h * 100).toFixed(2)}%`)
+    .join(', ');
+  return `polygon(${points})`;
+}
+
+function applyPhotoWindowShape(el, photoWindow) {
+  const clip = cssClipPathForWindow(photoWindow);
+  el.style.clipPath = clip || '';
+  el.style.borderRadius = clip ? '0' : '';
+}
+
+async function refreshPhotoSlots() {
+  const deck = findFaceDeck(appearance.faceDeck);
+  for (const rankId of PHOTO_RANK_IDS) {
+    const refs = photoSlotRefs[rankId];
+    applyPhotoWindowShape(refs.thumb, deck.photoWindow);
+    const record = await getPhotoRecord(rankId);
+    if (record) {
+      const url = await getSlotThumbnailUrl(rankId, deck.photoWindow);
+      if (url) { refs.img.src = url; refs.img.hidden = false; refs.placeholder.hidden = true; }
+    } else {
+      refs.img.hidden = true;
+      refs.img.removeAttribute('src');
+      refs.placeholder.hidden = false;
+    }
+    refs.replace.hidden = !record;
+    refs.delete.hidden = !record;
+  }
+}
+
+let pendingPhotoRankId = null; // which slot the one shared file input is currently picking for
+function triggerPhotoFilePicker(rankId) {
+  pendingPhotoRankId = rankId;
+  photoFileInput.value = '';
+  photoFileInput.click();
+}
+
+async function onPhotoFileChosen() {
+  const file = photoFileInput.files?.[0];
+  const rankId = pendingPhotoRankId;
+  photoFileInput.value = '';
+  if (!file || !rankId) return;
+  try {
+    const { blob, width, height } = await prepareSourceImage(file);
+    const bitmap = await createImageBitmap(blob);
+    openCropDialog(rankId, bitmap, width, height, defaultCrop(), true, blob);
+  } catch (err) {
+    showPhotoSlotsMessage(err?.message || 'Couldn’t read that photo.');
+  }
+}
+
+// Tapping an already-filled slot reopens the cropper on the stored photo to re-frame it, with
+// no new file picker involved - Replace (on the slot) picks a new file; the trash icon
+// overlaid on the thumb's own corner (see onPhotoSlotDeleteClick) deletes it directly.
+async function onPhotoSlotThumbClick(rankId) {
+  const record = await getPhotoRecord(rankId);
+  if (!record) { triggerPhotoFilePicker(rankId); return; }
+  try {
+    const bitmap = await createImageBitmap(record.blob);
+    openCropDialog(rankId, bitmap, record.sourceW, record.sourceH, { ...record.crop }, false, null);
+  } catch {
+    showPhotoSlotsMessage('Couldn’t open that photo to re-frame it.');
+  }
+}
+
+async function onPhotoSlotDeleteClick(rankId) {
+  const answer = await showConfirm(`Remove this photo from the ${RANK_LABELS[rankId]}?`);
+  if (answer !== 'confirm') return;
+  try {
+    await deletePhotoRecord(rankId);
+    await refreshPhotoSlots();
+    render();
+  } catch {
+    showPhotoSlotsMessage('Couldn’t remove that photo - try again.');
+  }
+}
+
+function initPhotoSlotHandlers() {
+  for (const rankId of PHOTO_RANK_IDS) {
+    const refs = photoSlotRefs[rankId];
+    refs.thumb.addEventListener('click', () => { clearPhotoSlotsMessage(); onPhotoSlotThumbClick(rankId); });
+    refs.replace.addEventListener('click', () => { clearPhotoSlotsMessage(); triggerPhotoFilePicker(rankId); });
+    refs.delete.addEventListener('click', () => { clearPhotoSlotsMessage(); onPhotoSlotDeleteClick(rankId); });
+  }
+}
+
+// ---- The crop dialog: positioning a photo in a fixed frame shaped like the CURRENT face
+// deck's own portrait window (see faceDeckRegistry.js's photoWindow/frameAspectFor). Framing
+// is stored as a focus point + zoom (see coverCropRect in facePhotos.js), not a fixed-aspect
+// rect, specifically so the same framing survives a later switch to a different-shaped style.
+let cropper = null; // see openCropDialog for shape
+const CROP_STAGE_SIZE = 300;
+const CROP_STAGE_PAD = 18;
+const CROP_MIN_ZOOM = 1, CROP_MAX_ZOOM = 4;
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const clampZoom = z => Math.max(CROP_MIN_ZOOM, Math.min(CROP_MAX_ZOOM, z));
+
+function setupCropCanvasDpi() {
+  const dpr = window.devicePixelRatio || 1;
+  photoCropCanvas.width = CROP_STAGE_SIZE * dpr;
+  photoCropCanvas.height = CROP_STAGE_SIZE * dpr;
+  photoCropCanvas.style.width = CROP_STAGE_SIZE + 'px';
+  photoCropCanvas.style.height = CROP_STAGE_SIZE + 'px';
+  photoCropCanvas.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+// The frame window inscribed in the dialog's square stage, shaped like whatever face deck is
+// currently active in Settings - so the player frames their photo against the actual window
+// it's about to fill, not a generic box.
+function computeCropFrameRect() {
+  const deck = findFaceDeck(appearance.faceDeck);
+  const aspect = frameAspectFor(deck.photoWindow);
+  const availW = CROP_STAGE_SIZE - CROP_STAGE_PAD * 2;
+  const availH = CROP_STAGE_SIZE - CROP_STAGE_PAD * 2;
+  let w, h;
+  if (aspect >= availW / availH) { w = availW; h = w / aspect; }
+  else { h = availH; w = h * aspect; }
+  return { x: (CROP_STAGE_SIZE - w) / 2, y: (CROP_STAGE_SIZE - h) / 2, width: w, height: h };
+}
+
+function ensureRotatedCanvas() {
+  if (cropper.rotatedCanvas && cropper.rotatedCanvasRotation === cropper.rotation) return cropper.rotatedCanvas;
+  cropper.rotatedCanvas = rotateBitmapToCanvas(cropper.bitmap, cropper.rotation);
+  cropper.rotatedCanvasRotation = cropper.rotation;
+  return cropper.rotatedCanvas;
+}
+
+function drawCropper() {
+  if (!cropper) return;
+  try {
+    const ctx = photoCropCanvas.getContext('2d');
+    ctx.clearRect(0, 0, CROP_STAGE_SIZE, CROP_STAGE_SIZE);
+    const frame = computeCropFrameRect();
+    const frameAspect = frame.width / frame.height;
+    const cropRect = coverCropRect({
+      sourceW: cropper.sourceW, sourceH: cropper.sourceH, rotation: cropper.rotation,
+      u: cropper.u, v: cropper.v, zoom: cropper.zoom, frameAspect,
+    });
+    const rotatedCanvas = ensureRotatedCanvas();
+    const scale = frame.width / cropRect.w; // === frame.height/cropRect.h - crop aspect already matches the frame's
+    cropper.lastScale = scale;
+    const drawW = rotatedCanvas.width * scale, drawH = rotatedCanvas.height * scale;
+    const drawX = frame.x - cropRect.x * scale;
+    const drawY = frame.y - cropRect.y * scale;
+    ctx.drawImage(rotatedCanvas, drawX, drawY, drawW, drawH);
+    // Dim everything outside the frame, then a crisp border around it.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, CROP_STAGE_SIZE, CROP_STAGE_SIZE);
+    ctx.rect(frame.x, frame.y, frame.width, frame.height);
+    ctx.fillStyle = 'rgba(10,10,20,0.62)';
+    ctx.fill('evenodd');
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(frame.x + 0.75, frame.y + 0.75, frame.width - 1.5, frame.height - 1.5);
+    ctx.restore();
+    photoCropErrorEl.hidden = true;
+  } catch (err) {
+    // A silent black canvas (the frame's own CSS background, nothing ever drawn onto it)
+    // gives the player nothing to act on - surface whatever actually went wrong instead.
+    photoCropErrorEl.textContent = 'Couldn’t show that photo (' + (err?.message || err) + '). Try Cancel and picking it again.';
+    photoCropErrorEl.hidden = false;
+  }
+}
+
+async function updateLivePreview() {
+  const active = cropper;
+  if (!active) return;
+  const rankNum = RANK_ID_TO_NUMBER[active.rankId];
+  const svgText = await renderPreviewSvgText(
+    { bitmap: active.bitmap, sourceW: active.sourceW, sourceH: active.sourceH,
+      crop: { u: active.u, v: active.v, zoom: active.zoom, rotation: active.rotation } },
+    appearance.faceDeck, rankNum, PREVIEW_SUIT, appearance.fourColor,
+  );
+  if (cropper !== active) return; // dialog moved on while this was in flight
+  if (active.previewUrl) URL.revokeObjectURL(active.previewUrl);
+  if (!svgText) { active.previewUrl = null; photoCropPreviewEl.innerHTML = ''; return; }
+  const url = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' }));
+  active.previewUrl = url;
+  const widthPercent = faceDeckArtWidthPercent(appearance.faceDeck);
+  photoCropPreviewEl.innerHTML =
+    `<div class="card"><img class="cardArt" style="width:${widthPercent}%" alt=""></div>`;
+  photoCropPreviewEl.querySelector('img').src = url;
+}
+
+function openCropDialog(rankId, bitmap, sourceW, sourceH, crop, isNewFile, newBlob) {
+  cropper = {
+    rankId, bitmap, sourceW, sourceH, isNewFile, newBlob,
+    u: crop.u, v: crop.v, zoom: crop.zoom, rotation: crop.rotation,
+    previewUrl: null, lastScale: null, rotatedCanvas: null, rotatedCanvasRotation: null,
+  };
+  photoCropErrorEl.hidden = true;
+  photoCropZoomSlider.value = String(crop.zoom);
+  photoCropDialogEl.hidden = false;
+  photoCropBackdropEl.hidden = false;
+  setupCropCanvasDpi();
+  drawCropper();
+  updateLivePreview();
+  photoCropUseButton.focus({ preventScroll: true });
+}
+
+function closeCropDialog() {
+  if (cropper?.previewUrl) URL.revokeObjectURL(cropper.previewUrl);
+  cropper?.bitmap?.close?.();
+  cropper = null;
+  photoCropDialogEl.hidden = true;
+  photoCropBackdropEl.hidden = true;
+}
+
+function onPhotoCropCancel() {
+  closeCropDialog();
+}
+
+async function onPhotoCropUse() {
+  if (!cropper) return;
+  const { rankId, isNewFile, newBlob, sourceW, sourceH, u, v, zoom, rotation } = cropper;
+  photoCropUseButton.disabled = true;
+  try {
+    let blob = newBlob;
+    if (!isNewFile) blob = (await getPhotoRecord(rankId))?.blob;
+    if (!blob) throw new Error('That photo is no longer available.');
+    await putPhotoRecord(rankId, { blob, sourceW, sourceH, crop: { u, v, zoom, rotation } });
+    closeCropDialog();
+    // Warmed before render() rebuilds the board, so the very first redraw after saving already
+    // has a synchronous composite ready - no flash back to the plain art for this edit either.
+    await warmPersonalFaceCache(rankId);
+    await refreshPhotoSlots();
+    render();
+  } catch {
+    photoCropErrorEl.textContent = 'Couldn’t save that photo - your previous one is unchanged.';
+    photoCropErrorEl.hidden = false;
+  } finally {
+    photoCropUseButton.disabled = false;
+  }
+}
+
+function rotateCropperStep() {
+  if (!cropper) return;
+  cropper.rotation = (cropper.rotation + 90) % 360;
+  drawCropper();
+  updateLivePreview();
+}
+
+function resetCropperFraming() {
+  if (!cropper) return;
+  cropper.u = 0.5; cropper.v = 0.5; cropper.zoom = 1; cropper.rotation = 0;
+  photoCropZoomSlider.value = '1';
+  drawCropper();
+  updateLivePreview();
+}
+
+function onCropZoomInput() {
+  if (!cropper) return;
+  cropper.zoom = clampZoom(parseFloat(photoCropZoomSlider.value));
+  drawCropper();
+}
+
+function panCropper(dxCss, dyCss) {
+  if (!cropper.lastScale) return;
+  const swapped = cropper.rotation === 90 || cropper.rotation === 270;
+  const rotatedW = swapped ? cropper.sourceH : cropper.sourceW;
+  const rotatedH = swapped ? cropper.sourceW : cropper.sourceH;
+  cropper.u = clamp01(cropper.u - (dxCss / cropper.lastScale) / rotatedW);
+  cropper.v = clamp01(cropper.v - (dyCss / cropper.lastScale) / rotatedH);
+}
+
+function cropperPointerPos(event) {
+  const rect = photoCropCanvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+// One pointer pans; two pinch-zoom (feeding the same `zoom` state the slider uses, so touch
+// and mouse/slider share one code path). The live preview only rebuilds once the gesture ends
+// (pointer count back to zero) - every intermediate frame just redraws the cheap crop canvas.
+const cropPointers = new Map();
+let pinchStartDist = null, pinchStartZoom = null;
+
+function onCropPointerDown(event) {
+  if (!cropper) return;
+  photoCropCanvas.setPointerCapture(event.pointerId);
+  cropPointers.set(event.pointerId, cropperPointerPos(event));
+  if (cropPointers.size === 2) {
+    const [a, b] = Array.from(cropPointers.values());
+    pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y);
+    pinchStartZoom = cropper.zoom;
+  }
+}
+
+function onCropPointerMove(event) {
+  if (!cropper || !cropPointers.has(event.pointerId)) return;
+  const prev = cropPointers.get(event.pointerId);
+  const pos = cropperPointerPos(event);
+  cropPointers.set(event.pointerId, pos);
+  if (cropPointers.size >= 2) {
+    const [a, b] = Array.from(cropPointers.values());
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchStartDist) {
+      cropper.zoom = clampZoom(pinchStartZoom * (dist / pinchStartDist));
+      photoCropZoomSlider.value = String(cropper.zoom);
+    }
+  } else {
+    panCropper(pos.x - prev.x, pos.y - prev.y);
+  }
+  drawCropper();
+}
+
+function onCropPointerUp(event) {
+  cropPointers.delete(event.pointerId);
+  if (cropPointers.size < 2) { pinchStartDist = null; pinchStartZoom = null; }
+  if (cropPointers.size === 0 && cropper) updateLivePreview();
 }
 
 function onHandednessChange() {
@@ -3066,6 +3531,20 @@ suitCountSelect.addEventListener('change', updateFourColorVisibility);
 backgroundSelect.addEventListener('change', onBackgroundChange);
 faceDeckSelect.addEventListener('change', onFaceDeckChange);
 fourColorCheckbox.addEventListener('change', onFaceDeckChange);
+personalPhotosCheckbox.addEventListener('change', onPersonalPhotosToggleChange);
+initPhotoSlotHandlers();
+photoFileInput.addEventListener('change', onPhotoFileChosen);
+photoCropCanvas.addEventListener('pointerdown', onCropPointerDown);
+photoCropCanvas.addEventListener('pointermove', onCropPointerMove);
+photoCropCanvas.addEventListener('pointerup', onCropPointerUp);
+photoCropCanvas.addEventListener('pointercancel', onCropPointerUp);
+photoCropZoomSlider.addEventListener('input', onCropZoomInput);
+photoCropZoomSlider.addEventListener('change', updateLivePreview);
+photoCropRotateButton.addEventListener('click', rotateCropperStep);
+photoCropResetButton.addEventListener('click', resetCropperFraming);
+photoCropCancelButton.addEventListener('click', onPhotoCropCancel);
+photoCropUseButton.addEventListener('click', onPhotoCropUse);
+photoCropBackdropEl.addEventListener('click', createArmedAction(() => flashArmPulse(photoCropDialogEl), onPhotoCropCancel));
 backSelect.addEventListener('change', onBackChange);
 handednessSelect.addEventListener('change', onHandednessChange);
 allowEmptyDealCheckbox.addEventListener('change', onAllowEmptyDealChange);
@@ -3093,6 +3572,10 @@ function recomputeOverlapSoon() {
   settleArrivals();
   onBoardPointerCancel();
   clearPeek();
+  // An actual viewport change (not just a move/undo shuffling column lengths around) is
+  // exactly the case where resizing cards back up is warranted - see
+  // resetCardSizingHighWaterMark's own doc.
+  resetCardSizingHighWaterMark();
   resizeFrameHandle = requestAnimationFrame(() => {
     resizeFrameHandle = null;
     applyDynamicOverlap(Array.from(boardEl.children));
@@ -3111,6 +3594,7 @@ else updateDifficultySliderFill(); // applySavedDefaults does this itself when t
 populateAppearanceSelects();
 updateFourColorVisibility();
 applyRootAttributes();
+if (appearance.personalPhotosEnabled) for (const rankId of PHOTO_RANK_IDS) warmPersonalFaceCache(rankId);
 // Load the bundled catalog once. No background search until a rated deal is used.
 initializeDifficultyPools();
 

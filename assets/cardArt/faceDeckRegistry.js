@@ -15,6 +15,52 @@ function rankSuitFilename(rank, suit) {
   return `${rankPart}${SUIT_TOKEN[suit]}.svg`;
 }
 
+// Where a personalized J/Q/K photo goes on each deck's art, and how to put it there - see
+// ui/facePhotos.js, which is the only consumer of this field. Every deck in a given `shape`
+// group is pixel-identical in this one respect (same window, just different surrounding art/
+// color), so the compositing cache keys on `shape`, not on the deck id, to avoid redoing the
+// same crop twice for a light/dark pair.
+// 'clipRect' decks (Simplified/Large) already carry a `clipPath id="portrait-clip"` rect in
+// their own SVG source built for exactly this - the window is a plain axis-aligned rect in the
+// deck's own viewBox units.
+// 'clipPolygon' (Vector) has no such built-in window: its court art is one figure's path data,
+// drawn once and then again inside a `rotate(180 55 86)` wrapper to form the mirrored other
+// half (confirmed identical across every rank/suit sampled). `polygon` below is the exact union
+// of that figure's own outer backdrop shape with its 180-degree mirror (derived by rotating the
+// backdrop polygon's points 180 degrees about (55,86) and splicing the two where they already
+// share a full edge) - so the photo fills precisely the card's own outlined figure silhouette,
+// top half and bottom half together as one piece, no stretching or eyeballed box. The scepter
+// (and its suit-symbol finial, visible at both corners) is a separate sub-group drawn after the
+// backdrop in each half, and deliberately extends past the polygon on both ends - the photo
+// layer sits on top of the whole backdrop (neither scepter is redrawn over it), and the finial
+// still shows past the photo's edge at both corners purely because that part of the scepter was
+// already outside the clipped region to begin with.
+// 'clipRectApprox' (Classic) is a hand-authored 400KB+ illustration with no clean procedural
+// structure to splice around - `rect` here is a measured (not eyeballed) bounding box of the
+// actual illustrated content, found by rasterizing each court card and scanning for non-white
+// pixels while excluding the card's outer margin (where the border and corner rank/suit indices
+// live) - consistent across all three ranks.
+const SIMPLIFIED_TALL_WINDOW = { shape: 'clipRect', rect: { x: 1.5, y: 47, width: 107, height: 124, rx: 4 } };
+const SIMPLIFIED_SQUARE_WINDOW = { shape: 'clipRect', rect: { x: 1.5, y: 63, width: 107, height: 108, rx: 4 } };
+const VECTOR_WINDOW = {
+  shape: 'clipPolygon',
+  // Widened 2 units to either side (4 total) from the figure's own exact backdrop silhouette
+  // per later feedback - confirmed visually it still clears the card's own border/corner
+  // indices on every rank.
+  polygon: [[37,5],[73,5],[89,22],[89,86],[89,127],[73,167],[37,167],[21,150],[21,86],[21,45]],
+};
+// The first pass used the full non-white bounding box, which turned out to include the card's
+// own decorative gold/black striped border running down both sides - visibly bleeding through
+// at the edges once a photo (with no matching border of its own) filled it. Pulled in further
+// on x so the window sits inside that border, confirmed by rendering and inspecting edge strips
+// of the source art directly. Widened and shortened slightly from that first safe measurement
+// per later feedback, re-checking against the same border strips each time - still comfortably
+// inside the border at this width, confirmed visually. The left edge still left a visible
+// sliver of the original illustration peeking in next to the inner border (the window wasn't
+// symmetric relative to that border, only to the card's own outer edge) - extended left only,
+// confirmed this closes the gap without crossing the border on that side either.
+const CLASSIC_WINDOW = { shape: 'clipRectApprox', rect: { x: 21.6, y: 23, width: 122.8, height: 196, rx: 6 } };
+
 export const FACE_DECKS = [
   {
     id: 'aiSimplified',
@@ -24,6 +70,7 @@ export const FACE_DECKS = [
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
     mobileCourtArt: true,
+    photoWindow: SIMPLIFIED_TALL_WINDOW,
   },
   {
     id: 'aiSimplifiedLarge',
@@ -33,6 +80,7 @@ export const FACE_DECKS = [
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
     mobileCourtArt: true,
+    photoWindow: SIMPLIFIED_SQUARE_WINDOW,
   },
   {
     id: 'aiClassic',
@@ -41,6 +89,7 @@ export const FACE_DECKS = [
     baseDir: 'assets/cardArt/vectorDeck',
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
+    photoWindow: VECTOR_WINDOW,
   },
   {
     id: 'aiDarkSimplified',
@@ -50,6 +99,7 @@ export const FACE_DECKS = [
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
     mobileCourtArt: true,
+    photoWindow: SIMPLIFIED_TALL_WINDOW,
   },
   {
     id: 'aiDarkSimplifiedLarge',
@@ -59,6 +109,7 @@ export const FACE_DECKS = [
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
     mobileCourtArt: true,
+    photoWindow: SIMPLIFIED_SQUARE_WINDOW,
   },
   {
     id: 'aiDarkClassic',
@@ -67,6 +118,7 @@ export const FACE_DECKS = [
     baseDir: 'assets/cardArt/darkVectorDeck',
     filename: rankSuitFilename,
     artSize: { w: 110, h: 172 },
+    photoWindow: VECTOR_WINDOW,
   },
   {
     id: 'classicFaces',
@@ -80,6 +132,7 @@ export const FACE_DECKS = [
     // cardFaceHtml/faceDeckArtWidthPercent below).
     artSize: { w: 167.0869141, h: 242.6669922 },
     mobileCourtArt: true,
+    photoWindow: CLASSIC_WINDOW,
   },
 ];
 

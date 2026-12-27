@@ -1498,3 +1498,168 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---- Personal J/Q/K photos: Settings > Appearance slots, plus the standalone crop dialog
+   (ui/main.js's cropper state, ui/facePhotos.js for storage/compositing). ---- */
+.personalPhotosPanel { margin-top: 0; }
+
+.photoSlots {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.15rem 0;
+}
+
+.photoSlot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: 84px;
+}
+
+.photoSlotThumbWrap {
+  position: relative;
+}
+
+.photoSlotThumb {
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: 1px solid var(--brass);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--ivory);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.photoSlotThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photoSlotPlaceholder {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+/* Overlaid on the thumb's own top-right corner rather than living in the crop dialog -
+   deleting is a one-tap action from the slot itself, no need to open the cropper first. A
+   plain filled glyph with a drop shadow (not a bordered circle) reads fine against any photo
+   without covering much of it. */
+/* #settingsPanel's own `button { min-height: 42px }` outranks a plain class on specificity
+   alone (id+type beats class) - these two rules need the #settingsPanel prefix themselves just
+   to win, not because they're scoped differently. */
+#settingsPanel .photoSlotDelete {
+  position: absolute;
+  top: 0.1rem;
+  right: 0.1rem;
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--ivory);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.85));
+  cursor: pointer;
+}
+
+.photoSlotDelete svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#settingsPanel .photoSlotReplace {
+  width: auto;
+  min-height: 0;
+  border: 1px solid var(--brass);
+  background: var(--brass);
+  color: var(--felt-deep);
+  border-radius: 6px;
+  padding: 0.1rem 0.5rem;
+  font: inherit;
+  font-size: 0.65rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.photoSlotsError,
+.photoCropError {
+  color: #ffb3b3;
+}
+
+.photoCropDialog {
+  width: min(380px, 92vw);
+  text-align: center;
+}
+
+.photoCropTitle {
+  margin: 0;
+}
+
+.photoCropStage {
+  display: flex;
+  justify-content: center;
+  margin: 0.5rem 0;
+}
+
+#photoCropCanvas {
+  /* The cropper owns every pointer gesture itself (pan/pinch) - without this, touch input
+     here would also try to scroll/zoom the underlying page. */
+  touch-action: none;
+  border-radius: 10px;
+  background: #000;
+  max-width: 100%;
+  cursor: grab; /* signals the photo itself is draggable, not just the window around it */
+}
+
+#photoCropCanvas:active {
+  cursor: grabbing;
+}
+
+.photoCropZoomRow input[type='range'] {
+  flex: 1;
+}
+
+.photoCropToolActions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0;
+}
+
+.photoCropToolActions button {
+  border: 1px solid var(--brass);
+  background: transparent;
+  color: var(--ivory);
+  border-radius: 999px;
+  padding: 0.4rem 1rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.photoCropPreviewRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+
+.photoCropPreviewLabel {
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+
+.photoCropPreview {
+  width: 52px;
+}
