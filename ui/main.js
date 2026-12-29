@@ -2166,12 +2166,23 @@ function buildDragGhost(cardElements, pointerEvent) {
 // animating the card(s) to their destination and back - never touching gameState or
 // history, since this is purely a "here's a thing you could do" demonstration. Every
 // distinct destination gets its own turn, not just one representative per source card.
-// Runs about twice as fast as a normal committed move's travel animation (200ms), since
-// playing through a whole list needs to stay snappy. ----
+// Travel duration is distance-based (constant speed), not a fixed time - a fixed time made
+// adjacent-column hints look fine but far-column hints zip by way too fast for the same
+// distance to register. Short hops still get a floor so they don't become an imperceptible
+// flick, and long hauls get a ceiling so a whole hint list doesn't start to drag. ----
 
-const HINT_TRAVEL_MS = 160;
+const HINT_SPEED_PX_PER_MS = 1; // tuned against this board's typical column spacing
+const HINT_TRAVEL_MIN_MS = 150;
+const HINT_TRAVEL_MAX_MS = 350;
 const HINT_HOLD_MS = 500; // a real pause at the destination to register where it landed
 const HINT_REDUCED_MOTION_FLASH_MS = 500;
+
+function hintTravelDurationMs(fromRect, toRect) {
+  const dx = toRect.left - fromRect.left;
+  const dy = toRect.top - fromRect.top;
+  const distance = Math.hypot(dx, dy);
+  return Math.min(HINT_TRAVEL_MAX_MS, Math.max(HINT_TRAVEL_MIN_MS, distance / HINT_SPEED_PX_PER_MS));
+}
 
 // Where a hint's card(s) would land if the move were actually made - reuses the same step
 // metrics applyDynamicOverlap just computed, so the demo lands exactly where the real card
@@ -2237,10 +2248,11 @@ function animateHintMove(move, onDone) {
   ghost.style.top = `${startRect.top}px`;
   ghost.getBoundingClientRect(); // force the "from" position to commit before the transition starts below
   const target = computeHintTargetPosition(move.to);
+  const travelMs = hintTravelDurationMs(startRect, target);
 
   requestAnimationFrame(() => {
     if (hintCancelled || version !== hintVersion) return;
-    ghost.style.transition = `left ${HINT_TRAVEL_MS}ms ease-in-out, top ${HINT_TRAVEL_MS}ms ease-in-out`;
+    ghost.style.transition = `left ${travelMs}ms ease-in-out, top ${travelMs}ms ease-in-out`;
     ghost.style.left = `${target.left}px`;
     ghost.style.top = `${target.top}px`;
   });
@@ -2253,8 +2265,8 @@ function animateHintMove(move, onDone) {
       hintCleanupCurrent();
       hintCleanupCurrent = null;
       onDone();
-    }, HINT_TRAVEL_MS);
-  }, HINT_TRAVEL_MS + HINT_HOLD_MS);
+    }, travelMs);
+  }, travelMs + HINT_HOLD_MS);
 }
 
 function playHintSequence(moves, index) {
