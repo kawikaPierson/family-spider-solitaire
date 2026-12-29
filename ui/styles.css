@@ -1140,7 +1140,13 @@ html, body {
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
-html, body { scrollbar-gutter: auto; touch-action: pan-x pan-y pinch-zoom; }
+/* touch-action only - NOT scrollbar-gutter, which would silently revert the deliberate
+   "stable" set above (see its comment) back to "auto", since this later rule targets the
+   exact same html,body selector and wins the cascade on equal specificity alone. That
+   regression previously let every card's measured width - and so its rendered size -
+   shift uniformly whenever a scrollbar toggled on or off (e.g. a column's forced
+   card-shaped vacant box nudging page height across the viewport threshold). */
+html, body { touch-action: pan-x pan-y pinch-zoom; }
 body { min-height: 100dvh; }
 #topBar {
   padding-top: calc(max(5px, 1vh) + var(--safe-top));

@@ -26,7 +26,7 @@ import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js
 
 import { PEEK_HOLD_MS, gestureIntent, dragSlop, dropTarget, extendColumnRectsToRowHeight } from './gesture.js';
 import { runStart } from '../engine/strategySearch.js';
-import { scoreDestination, rankDestinations, currentPlacementScore } from './movePrioritizer.js';
+import { rankDestinations } from './movePrioritizer.js';
 
 let gameState = null;
 let history = [];
@@ -1095,6 +1095,15 @@ function settleArrivals() {
   for (const finish of arrivals) finish();
 }
 
+// Every tableau card reads 10% bigger than its grid slot via a stylesheet rule (.column
+// .card { transform: scale(1.1) }, see styles.css) - an inline style.transform, set below to
+// drive the translate, overrides that rule outright regardless of selector specificity, so
+// the scale has to be re-stated in every inline transform this function sets or the card
+// would visibly shrink to its true 1:1 size for the whole flight and pop back to 1.1x the
+// instant the inline style is cleared at the end. Matches styles.css's own 1.1 literal -
+// keep the two in sync if that ever changes.
+const TABLEAU_CARD_SCALE = 'scale(1.1)';
+
 function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0 } = {}) {
   let timer;
   const finish = () => {
@@ -1116,13 +1125,13 @@ function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0 } = {}) {
     el.style.visibility = '';
     el.style.zIndex = '30';
     el.style.transition = 'none';
-    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    el.style.transform = `translate(${dx}px, ${dy}px) ${TABLEAU_CARD_SCALE}`;
     el.getBoundingClientRect();
     requestAnimationFrame(() => {
       if (!arrivals.has(finish)) return;
       el.addEventListener('transitionend', finish, { once: true });
       el.style.transition = `transform ${durationMs}ms ease-out`;
-      el.style.transform = 'translate(0px, 0px)';
+      el.style.transform = `translate(0px, 0px) ${TABLEAU_CARD_SCALE}`;
       timer = setTimeout(finish, durationMs + 80);
     });
   };
@@ -1775,20 +1784,18 @@ function handleCardTap(columnIndex, cardIndex) {
     flashNoLegalMove(columnIndex, cardIndex);
     return undefined;
   }
-  // A card already sitting on a same-suit, in-order, FACE-UP predecessor (continuing a visible
-  // movable run) is already at the best possible destination there is - currentPlacementScore
-  // (see movePrioritizer.js) scores that current spot the same way a real candidate destination
-  // would be scored, so it's directly comparable. Without this check, a tap would relocate an
-  // already well-placed card to a strictly worse spot just because that's the best of the OTHER
-  // columns, and - since the card's own column can never be its own destination (to === from is
-  // always excluded) - the re-tap cycle below could never discover its way back once it had.
-  const currentScore = currentPlacementScore(gameState.columns[columnIndex], cardIndex);
+  // A tap always commits to the single best legal destination when one exists - it never
+  // silently refuses just because the card's current spot also "scores well." Whether staying
+  // put is secretly the better move is exactly the kind of judgment call that's the player's
+  // to make, not the UI's to preempt - they tapped specifically to ask for a move, and Undo is
+  // right there if it turns out they'd rather not have made it. A previous version tried to
+  // detect and block "already optimally placed" taps; that heuristic kept tying with - and so
+  // refusing - the only real legal move a card had (reported: a run vacating a column left
+  // nothing able to tap onto the newly blank spot; separately, a 10 sitting on an off-suit
+  // Jack refused to tap-move onto a different Jack at all), so it's gone outright rather than
+  // patched again.
   const preMoveState = gameState;
   const ranked = rankDestinations(gameState, candidateMoves);
-  if (currentScore >= scoreDestination(tappedCard, gameState.columns[ranked[0].to])) {
-    flashNoLegalMove(columnIndex, cardIndex);
-    return undefined;
-  }
   commitMove(ranked[0]);
   lastAutoMove = { cardId: tappedCard.id, preMoveState, candidateMoves: ranked, moveIndex: 0, committedAt: Date.now() };
   return ranked[0];

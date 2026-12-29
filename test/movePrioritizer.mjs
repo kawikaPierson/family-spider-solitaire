@@ -6,7 +6,6 @@ import {
   exposedSuitedRunLength,
   scoreDestination,
   rankDestinations,
-  currentPlacementScore,
 } from '../ui/movePrioritizer.js';
 
 // Builds a hand-placed card for fixture columns below, where only rank/suit/faceUp matter.
@@ -115,47 +114,5 @@ test('rankDestinations', async (t) => {
     ];
     const ranked = rankDestinations(twoOffSuit, moves);
     assert.deepEqual(ranked.map((m) => m.to), [2, 1]);
-  });
-});
-
-// Regression coverage for the bug this file was added to catch: a tapped card whose physical
-// predecessor merely shares its suit - without actually being one rank higher, i.e. not a
-// real continuing run, just an artifact of the initial deal's arbitrary stacking - must NOT be
-// treated as "already optimally placed". That bug made one copy of a duplicate-rank card (in a
-// 2+ suit-count game, every rank has multiple copies) silently refuse a perfectly legal move
-// while an otherwise-identical copy elsewhere moved fine, because only one of them happened to
-// be parked on a coincidental same-suit card.
-test('currentPlacementScore', async (t) => {
-  await t.test('a card continuing a true same-suit run (predecessor is exactly rank+1) scores as well placed', () => {
-    const column = [card(6, 'hearts'), card(5, 'hearts')];
-    const score = currentPlacementScore(column, 1);
-    assert.equal(score, scoreDestination(card(5, 'hearts'), [card(6, 'hearts')]));
-    assert.ok(score > 0);
-  });
-
-  await t.test(
-    'regression: a same-suit but NON-sequential predecessor (coincidental deal stacking) does not count',
-    () => {
-      // 9 hearts underneath a 5 hearts: same suit, but not a real run (off by more than one rank).
-      const column = [card(9, 'hearts'), card(5, 'hearts')];
-      assert.equal(currentPlacementScore(column, 1), 0);
-    }
-  );
-
-  await t.test('an off-suit predecessor one rank higher scores the mixed tier, not zero', () => {
-    const column = [card(6, 'spades'), card(5, 'hearts')];
-    const score = currentPlacementScore(column, 1);
-    assert.equal(score, scoreDestination(card(5, 'hearts'), [card(6, 'spades')]));
-    assert.ok(score > 0);
-  });
-
-  await t.test('a face-down predecessor never counts, even if rank+1 and same suit', () => {
-    const column = [card(6, 'hearts', false), card(5, 'hearts')];
-    assert.equal(currentPlacementScore(column, 1), 0);
-  });
-
-  await t.test('the bottom card of a column (no predecessor) scores 0', () => {
-    const column = [card(5, 'hearts')];
-    assert.equal(currentPlacementScore(column, 0), 0);
   });
 });

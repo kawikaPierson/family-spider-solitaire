@@ -27,10 +27,6 @@ export function exposedSuitedRunLength(column) {
 // runs outrank longer ones, since burying an off-suit card onto a long correct run blocks
 // more progress than parking it on a short one.
 //
-// Assumes - as every REAL candidate destination guarantees, since a legal move can only ever
-// land on a card exactly one rank higher - that destination's exposed card (if any) is
-// rank+1 of the moving card. currentPlacementScore below is the one caller that can't take
-// that for granted, and checks it explicitly before calling in.
 export function scoreDestination(card, destination) {
   if (destination.length === 0) return 0;
   const runLength = exposedSuitedRunLength(destination);
@@ -63,25 +59,4 @@ export function rankDestinations(state, candidateMoves) {
     ranked.push(move);
   }
   return ranked;
-}
-
-// Scores a card's CURRENT position in its own column as if that position were itself a
-// candidate destination (see scoreDestination) - this is what lets handleCardTap recognize a
-// tapped card that's already as well placed as it could be, and leave it alone rather than
-// relocating it to a strictly worse spot just because that's the best of the OTHER columns.
-//
-// Only counts if the card directly beneath it is face-up AND exactly one rank higher - the
-// two things a REAL legal destination always guarantees (scoreDestination's sameSuit check
-// relies on that rank+1 relationship already holding). The initial deal stacks ranks
-// arbitrarily, so a same-suit predecessor that ISN'T exactly one rank higher is purely
-// incidental, not an actual continuing run - crediting it anyway previously let a card
-// sitting on an unrelated same-suit card block its own, perfectly legal, move elsewhere
-// (reported: a 2 would refuse to move onto a freshly-revealed 3 of its suit merely because a
-// second, unrelated copy of that 2 happened to be parked on some other same-suit card deeper
-// in the deal).
-export function currentPlacementScore(column, cardIndex) {
-  const card = column[cardIndex];
-  const predecessor = cardIndex > 0 ? column[cardIndex - 1] : null;
-  if (!predecessor?.faceUp || predecessor.rank !== card.rank + 1) return 0;
-  return scoreDestination(card, column.slice(0, cardIndex));
 }
