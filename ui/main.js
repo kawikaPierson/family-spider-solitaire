@@ -26,7 +26,7 @@ import { groupSolution, sectionIndexForMove } from '../engine/strategicGroups.js
 
 import { PEEK_HOLD_MS, gestureIntent, dragSlop, dropTarget, extendColumnRectsToRowHeight } from './gesture.js';
 import { runStart } from '../engine/strategySearch.js';
-import { rankDestinations } from './movePrioritizer.js';
+import { rankDestinations, scoreDestination } from './movePrioritizer.js';
 
 let gameState = null;
 let history = [];
@@ -686,7 +686,7 @@ function advanceSolutionReplay(stopAtIndex) {
     gameState = applyMove(gameState, move);
     solutionMoveIndex++;
     const moving = move.type === 'move' ? previous.columns[move.from].slice(move.cardIndex).map(c=>c.id) : [];
-    animateCardTravel(moving, render);
+    animateCardTravel(moving, render, { speedBased: true });
   } catch {
     // Defensive only - e.g. the empty-column-deal rule getting flipped mid-replay (everything
     // stays clickable during playback by design - see onBoardPointerDown) could in theory
@@ -1166,7 +1166,22 @@ function settleArrivals() {
 // keep the two in sync if that ever changes.
 const TABLEAU_CARD_SCALE = 'scale(1.1)';
 
-function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0 } = {}) {
+// Distance-based "constant speed" travel timing, shared by Hints and solution replay - a move
+// covering more board distance takes proportionally longer to read, instead of a fixed
+// duration making far moves blur by. Committed player moves don't use this: they keep
+// flipCardFromRect's own fixed default (MOVE_TRAVEL_MS), which stays deliberately snappy
+// regardless of distance since the player already knows what they just did.
+const CARD_TRAVEL_SPEED_PX_PER_MS = 1;
+const CARD_TRAVEL_MIN_MS = 150;
+const CARD_TRAVEL_MAX_MS = 350;
+function cardTravelDurationMs(fromRect, toRect) {
+  const dx = toRect.left - fromRect.left;
+  const dy = toRect.top - fromRect.top;
+  const distance = Math.hypot(dx, dy);
+  return Math.min(CARD_TRAVEL_MAX_MS, Math.max(CARD_TRAVEL_MIN_MS, distance / CARD_TRAVEL_SPEED_PX_PER_MS));
+}
+
+function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0, speedBased = false } = {}) {
   let timer;
   const finish = () => {
     if (!arrivals.delete(finish)) return;
@@ -1184,6 +1199,7 @@ function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0 } = {}) {
     const dx = fromRect.left - toRect.left;
     const dy = fromRect.top - toRect.top;
     if (dx === 0 && dy === 0) return finish();
+    const duration = speedBased ? cardTravelDurationMs(fromRect, toRect) : durationMs;
     el.style.visibility = '';
     el.style.zIndex = '30';
     el.style.transition = 'none';
@@ -1192,9 +1208,9 @@ function flipCardFromRect(el, fromRect, { durationMs = 200, delay = 0 } = {}) {
     requestAnimationFrame(() => {
       if (!arrivals.has(finish)) return;
       el.addEventListener('transitionend', finish, { once: true });
-      el.style.transition = `transform ${durationMs}ms ease-out`;
+      el.style.transition = `transform ${duration}ms ease-out`;
       el.style.transform = `translate(0px, 0px) ${TABLEAU_CARD_SCALE}`;
-      timer = setTimeout(finish, durationMs + 80);
+      timer = setTimeout(finish, duration + 80);
     });
   };
   if (delay > 0) {
@@ -1246,7 +1262,7 @@ function animateInitialDeal() {
 // `movingCardIds`, animates that card's element from where it was on screen before the
 // change to where it ended up after - a few genuinely interpolated frames of travel rather
 // than an instant jump. Skips the animation entirely under prefers-reduced-motion.
-function animateCardTravel(movingCardIds, applyStateChange) {
+function animateCardTravel(movingCardIds, applyStateChange, { speedBased = false } = {}) {
   const reduceMotion = prefersReducedMotion();
   const oldRects = new Map();
   if (!reduceMotion) {
@@ -1261,7 +1277,7 @@ function animateCardTravel(movingCardIds, applyStateChange) {
   if (reduceMotion) return;
   for (const [id, oldRect] of oldRects) {
     const el = boardEl.querySelector(`.card[data-card-id="${id}"]`);
-    if (el) flipCardFromRect(el, oldRect);
+    if (el) flipCardFromRect(el, oldRect, { speedBased });
   }
 }
 
@@ -2166,23 +2182,11 @@ function buildDragGhost(cardElements, pointerEvent) {
 // animating the card(s) to their destination and back - never touching gameState or
 // history, since this is purely a "here's a thing you could do" demonstration. Every
 // distinct destination gets its own turn, not just one representative per source card.
-// Travel duration is distance-based (constant speed), not a fixed time - a fixed time made
-// adjacent-column hints look fine but far-column hints zip by way too fast for the same
-// distance to register. Short hops still get a floor so they don't become an imperceptible
-// flick, and long hauls get a ceiling so a whole hint list doesn't start to drag. ----
+// Travel speed is the same distance-based constant speed as solution replay - see
+// cardTravelDurationMs above. ----
 
-const HINT_SPEED_PX_PER_MS = 1; // tuned against this board's typical column spacing
-const HINT_TRAVEL_MIN_MS = 150;
-const HINT_TRAVEL_MAX_MS = 350;
 const HINT_HOLD_MS = 500; // a real pause at the destination to register where it landed
 const HINT_REDUCED_MOTION_FLASH_MS = 500;
-
-function hintTravelDurationMs(fromRect, toRect) {
-  const dx = toRect.left - fromRect.left;
-  const dy = toRect.top - fromRect.top;
-  const distance = Math.hypot(dx, dy);
-  return Math.min(HINT_TRAVEL_MAX_MS, Math.max(HINT_TRAVEL_MIN_MS, distance / HINT_SPEED_PX_PER_MS));
-}
 
 // Where a hint's card(s) would land if the move were actually made - reuses the same step
 // metrics applyDynamicOverlap just computed, so the demo lands exactly where the real card
@@ -2248,7 +2252,7 @@ function animateHintMove(move, onDone) {
   ghost.style.top = `${startRect.top}px`;
   ghost.getBoundingClientRect(); // force the "from" position to commit before the transition starts below
   const target = computeHintTargetPosition(move.to);
-  const travelMs = hintTravelDurationMs(startRect, target);
+  const travelMs = cardTravelDurationMs(startRect, target);
 
   requestAnimationFrame(() => {
     if (hintCancelled || version !== hintVersion) return;
@@ -2291,12 +2295,23 @@ function filterHintMoves(moves) {
   );
 }
 
+// Same destination scoring a tap commits to (scoreDestination) - the best move leads the
+// cycle instead of whatever order legalMoves happened to enumerate. Unlike rankDestinations,
+// this doesn't dedupe same-scoring empty-column moves away: that dedup only makes sense for
+// one card's own interchangeable empty slots, not across the distinct cards a hint spans.
+function rankHintMoves(moves) {
+  return moves
+    .map((move) => ({ move, score: scoreDestination(gameState.columns[move.from][move.cardIndex], gameState.columns[move.to]) }))
+    .sort((a, b) => b.score - a.score) // stable - ties keep enumeration order
+    .map(({ move }) => move);
+}
+
 function showHint() {
   if (solutionReplayState !== 'idle' || solving || startingGame || runCompletionAnimating || !gameState) return;
   if (hintAnimating) return; // a sequence is already playing - let it finish
   const transfers = legalMoves(gameState).filter(m => m.type === 'move');
   const preferred = filterHintMoves(transfers);
-  const moves = preferred.length ? preferred : transfers.filter(m => gameState.columns[m.to].length || m.cardIndex);
+  const moves = rankHintMoves(preferred.length ? preferred : transfers.filter(m => gameState.columns[m.to].length || m.cardIndex));
   if (!moves.length && canDeal(gameState)) {
     stockRowEl.classList.add('hintFlash');
     setTimeout(() => stockRowEl.classList.remove('hintFlash'), 1000);
