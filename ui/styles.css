@@ -684,7 +684,10 @@ html, body {
    at the screen edges, since all three are read together as one control. ---- */
 .solutionTransport {
   position: fixed;
-  bottom: clamp(0.5rem, 2vh, 1.25rem);
+  /* No vh-based bottom here - same reason as #undoButton/#hintButton above: the real value
+     is set further down, past the --safe-* custom properties, where it can also fold in
+     env(safe-area-inset-bottom) and a later same-specificity declaration there would
+     otherwise win and silently discard whatever's written here. */
   left: 50%;
   transform: translateX(-50%);
   z-index: 40;
@@ -847,8 +850,10 @@ html, body {
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 61;
-  width: min(420px, 92vw);
-  max-height: 85vh;
+  /* No width/max-height here - a later .settingsPanel rule (see the safe-area-aware
+     width/max-height further down, near --safe-top etc.) redeclares both at equal
+     specificity and wins on source order, so anything written here is silently discarded
+     regardless of what it says. */
   overflow-y: auto;
   background: var(--felt-deep);
   border: 1px solid var(--brass);
@@ -1203,20 +1208,20 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   outline: 3px solid #ffef90;
   outline-offset: 2px;
 }
-/* The actual bottom offset for #undoButton/#hintButton (.solutionTransport has no vh-sized
-   floor of its own, so plain var(--safe-bottom) is enough for it) - whichever is larger of
-   the safe-area clearance and a modest viewport-scaled floor. svh (the viewport's smallest
-   possible size, with the browser's own chrome fully expanded) instead of plain vh in that
-   floor - position:fixed elements sized/placed off plain vh visibly jiggle on iOS Safari
-   right after a reload (e.g. the in-app "Update Now" flow), since vh tracks the browser's
-   address/toolbar as it animates between expanded and collapsed; svh never changes, so
-   there's nothing to animate. Declared after the vh version (not replacing it) so a browser
-   that doesn't understand svh just keeps the vh version instead of discarding the whole
-   declaration - same fallback pattern as the dvh/vh pair already used for .settingsPanel's
-   max-height below. */
-#undoButton, #hintButton { bottom: max(8px, var(--safe-bottom), clamp(0.5rem, 2vh, 1.25rem)); }
-#undoButton, #hintButton { bottom: max(8px, var(--safe-bottom), clamp(0.5rem, 2svh, 1.25rem)); }
-.solutionTransport { bottom: max(8px, var(--safe-bottom)); }
+/* The actual bottom offset for #undoButton/#hintButton and .solutionTransport (same
+   fixed-position, bottom-of-screen family - Undo/Hint and the Show Solution transport are
+   never shown at the same time, but share the exact same positioning concerns) - whichever
+   is larger of the safe-area clearance and a modest viewport-scaled floor. svh (the
+   viewport's smallest possible size, with the browser's own chrome fully expanded) instead
+   of plain vh in that floor - position:fixed elements sized/placed off plain vh visibly
+   jiggle on iOS Safari right after a reload (e.g. the in-app "Update Now" flow), since vh
+   tracks the browser's address/toolbar as it animates between expanded and collapsed; svh
+   never changes, so there's nothing to animate. Declared after the vh version (not
+   replacing it) so a browser that doesn't understand svh just keeps the vh version instead
+   of discarding the whole declaration - same fallback pattern as the dvh/vh pair already
+   used for .settingsPanel's max-height below. */
+#undoButton, #hintButton, .solutionTransport { bottom: max(8px, var(--safe-bottom), clamp(0.5rem, 2vh, 1.25rem)); }
+#undoButton, #hintButton, .solutionTransport { bottom: max(8px, var(--safe-bottom), clamp(0.5rem, 2svh, 1.25rem)); }
 #undoButton, :root[data-handedness="left"] #hintButton { right: max(10px, var(--safe-right)); }
 #hintButton, :root[data-handedness="left"] #undoButton { left: max(10px, var(--safe-left)); }
 .solutionStepButton { width: clamp(50px, 12vw, 75px); min-height: 48px; }

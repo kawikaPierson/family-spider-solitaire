@@ -14,14 +14,50 @@
 // hidden cards only ever decrease over the course of real play (nothing un-reveals or
 // un-completes a run), so comparing every reachable state back to the ORIGINAL start's
 // counts - rather than each state to its immediate parent - is equally correct and simpler.
-import { legalMoves, applyMove, canDeal } from './spiderEngine.js';
+import { legalWholeRunMoves, applyMove, canDeal } from './spiderEngine.js';
+
+// legalWholeRunMoves, not legalMoves - every suffix of a run is a separate legal move (you can
+// peel off just the bottom few cards of a longer run instead of moving the whole thing), but
+// splitting one never reaches a productive state that moving the whole run couldn't: whichever
+// piece ends up adjacent to the hidden card (or needs relocating to free up what's underneath)
+// always has the exact same destination requirement - same rank - as the full run would've had,
+// since that requirement is set by the run's own top card, unchanged by trimming cards off its
+// bottom. So splitting only ever adds extra steps to reach somewhere the whole-run move already
+// reaches directly, never a genuinely new destination. legalWholeRunMoves is already trusted for
+// this in the solver (a strictly harder problem - finding a complete winning path, not just one
+// productive step), and skipping every non-maximal suffix here cuts the branching factor enough
+// to turn some real stuck endgames from a multi-hundred-ms search that blew the deadline below
+// (and so got silently treated as "not stuck") into a handful of edges.
 
 // Guards a busy reachable graph from ever blocking the UI - treated as "assume productive,
 // don't bother the player," never as a false "stuck" the player didn't earn. A wall-clock
 // budget rather than a node-count cap, since how expensive each explored node is varies with
 // suit count and device speed - this bounds the one thing that actually matters (how long
-// render() can stall for), leaving headroom under a 16ms frame alongside the rest of its work.
-const MAX_SEARCH_MS = 8;
+// render() can stall for). render() only runs once per committed move (see main.js), not once
+// per animation frame, so this isn't actually competing with a 16ms frame budget - a rare,
+// occasional 40ms pause right after a move is imperceptible, which buys a lot of headroom
+// for the rare, genuinely-hard positions this guard exists for, on top of the ones
+// legalWholeRunMoves above already turns fast.
+const MAX_SEARCH_MS = 40;
+
+// legalWholeRunMoves emits one move per (from, to) pair it's legal for, but every empty
+// column accepts any run identically (destinationAccepts has no rank check at all for one) -
+// so with N empty columns open, the same source run shows up as N separate moves that all
+// land on canonically-identical resulting states. canonicalKey already collapses those back
+// down to one bucket in `seen`, but only after each redundant one has been applied and
+// hashed - wasted work that scales with how many empty columns happen to be open at once.
+// Collapsing to a single representative empty-column destination per source, before any of
+// that work happens, skips it instead of paying for it and throwing it away.
+function dedupeEmptyColumnDestinations(state, moves) {
+  const keptEmptyFor = new Set();
+  return moves.filter((move) => {
+    if (move.type !== 'move' || state.columns[move.to].length !== 0) return true;
+    const sourceKey = `${move.from}:${move.cardIndex}`;
+    if (keptEmptyFor.has(sourceKey)) return false;
+    keptEmptyFor.add(sourceKey);
+    return true;
+  });
+}
 
 function countFaceDown(state) {
   let count = 0;
@@ -57,7 +93,7 @@ function canonicalKey(state) {
 
 export function hasProductiveMoveAvailable(state) {
   if (canDeal(state)) return true;
-  const rootMoves = legalMoves(state);
+  const rootMoves = dedupeEmptyColumnDestinations(state, legalWholeRunMoves(state));
   // A deal is always real progress by itself - no need to search anything once one's legal
   // right now. This is the overwhelming majority of the game (every move before the stock
   // actually runs out, or gets blocked by the empty-column rule) and skips the search
@@ -84,7 +120,8 @@ export function hasProductiveMoveAvailable(state) {
       if (!seen.has(key)) {
         seen.add(key);
         if (canDeal(next)) return true;
-        const nextMoves = legalMoves(next); // e.g. a lateral move just filled the last empty column
+        // e.g. a lateral move just filled the last empty column
+        const nextMoves = dedupeEmptyColumnDestinations(next, legalWholeRunMoves(next));
         queue.push({ state: next, moves: nextMoves });
       }
     }
