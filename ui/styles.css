@@ -579,16 +579,13 @@ html, body {
 #undoButton,
 #hintButton {
   position: fixed;
-  bottom: clamp(0.5rem, 2vh, 1.25rem);
-  /* svh (the viewport's smallest possible size, with the browser's own chrome fully expanded)
-     instead of plain vh - position:fixed elements sized/placed off plain vh visibly jiggle on
-     iOS Safari right after a reload (e.g. the in-app "Update Now" flow), since vh tracks the
-     browser's address/toolbar as it animates between expanded and collapsed; svh never
-     changes, so there's nothing to animate. Declared after the vh version (not replacing it)
-     so a browser that doesn't understand svh just keeps the vh value instead of discarding the
-     whole declaration - same fallback pattern as the dvh/vh pair already used for
-     .settingsPanel's max-height below. */
-  bottom: clamp(0.5rem, 2svh, 1.25rem);
+  /* No vh-based bottom here - .undoButton/#hintButton's real bottom offset is set once,
+     further down past the --safe-* custom properties, where it can also factor in
+     env(safe-area-inset-bottom). A plain `bottom: clamp(...)` declared here would be
+     silently discarded anyway: that later rule targets the same #undoButton/#hintButton
+     IDs at equal specificity and wins on source order alone, which is exactly what made
+     the original vh->svh jiggle fix below look applied while never actually taking
+     effect. */
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -1206,7 +1203,20 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   outline: 3px solid #ffef90;
   outline-offset: 2px;
 }
-#undoButton, #hintButton, .solutionTransport { bottom: max(8px, var(--safe-bottom)); }
+/* The actual bottom offset for #undoButton/#hintButton (.solutionTransport has no vh-sized
+   floor of its own, so plain var(--safe-bottom) is enough for it) - whichever is larger of
+   the safe-area clearance and a modest viewport-scaled floor. svh (the viewport's smallest
+   possible size, with the browser's own chrome fully expanded) instead of plain vh in that
+   floor - position:fixed elements sized/placed off plain vh visibly jiggle on iOS Safari
+   right after a reload (e.g. the in-app "Update Now" flow), since vh tracks the browser's
+   address/toolbar as it animates between expanded and collapsed; svh never changes, so
+   there's nothing to animate. Declared after the vh version (not replacing it) so a browser
+   that doesn't understand svh just keeps the vh version instead of discarding the whole
+   declaration - same fallback pattern as the dvh/vh pair already used for .settingsPanel's
+   max-height below. */
+#undoButton, #hintButton { bottom: max(8px, var(--safe-bottom), clamp(0.5rem, 2vh, 1.25rem)); }
+#undoButton, #hintButton { bottom: max(8px, var(--safe-bottom), clamp(0.5rem, 2svh, 1.25rem)); }
+.solutionTransport { bottom: max(8px, var(--safe-bottom)); }
 #undoButton, :root[data-handedness="left"] #hintButton { right: max(10px, var(--safe-right)); }
 #hintButton, :root[data-handedness="left"] #undoButton { left: max(10px, var(--safe-left)); }
 .solutionStepButton { width: clamp(50px, 12vw, 75px); min-height: 48px; }
