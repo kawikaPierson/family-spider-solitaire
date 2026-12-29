@@ -294,6 +294,40 @@ function applyCompleteRunOverride(groups, facts) {
   return result;
 }
 
+// The DP above covers the whole certificate with non-overlapping candidate groups, but
+// nothing stops it from picking the SAME idea for several adjacent groups in a row when
+// nothing else fits between them - e.g. three separate "Unblock Cards" pairs back to back,
+// each individually correct, but needing three separate Next presses for what reads, start
+// to finish, as one idea happening three times in a row. Merges any run of adjacent
+// same-strategyType groups into one, capped at MAX_MERGED_GROUP_LEN total moves (reusing
+// LOOKAHEAD's own "approximately 6 moves" ceiling, just applied in the other direction: how
+// far a payoff may look AHEAD vs. how far a run of repeats may reach BACK before it stops
+// reading as one beat and starts reading as an undifferentiated blob) - greedy left to
+// right, so a long run still breaks into several readable chunks rather than one.
+const MAX_MERGED_GROUP_LEN = LOOKAHEAD;
+// 'deal' is a hard per-move boundary already (see splitIntoChunksAndForcedGroups) - merging
+// it would silently undo that. 'complete'/'finishSuit' are each already a single climactic
+// beat in their own right (see applyCompleteRunOverride and the runsCompleted accounting
+// below) - two completions back to back are two separate moments worth celebrating
+// individually, not one bigger one, and test/finish.mjs's own runsCompleted===1-per-group
+// invariant depends on every completion keeping its own group.
+const NEVER_MERGE_TYPES = new Set(['deal', 'complete', 'finishSuit']);
+function mergeAdjacentSameType(groups) {
+  const merged = [];
+  for (const g of groups) {
+    const prev = merged.at(-1);
+    const prevLen = prev ? prev.endIndex - prev.startIndex + 1 : 0;
+    const gLen = g.endIndex - g.startIndex + 1;
+    if (prev && prev.strategyType === g.strategyType && !NEVER_MERGE_TYPES.has(g.strategyType) &&
+        prevLen + gLen <= MAX_MERGED_GROUP_LEN) {
+      prev.endIndex = g.endIndex;
+    } else {
+      merged.push({ ...g });
+    }
+  }
+  return merged;
+}
+
 // Main entry point - see ui/main.js's playKnownSolution, the only caller: computed once, on
 // demand, the moment the player presses "Show Solution" on an already-verified certificate.
 // Never run during background generation/caching (solvableDealManager.js,
@@ -310,6 +344,11 @@ export function groupSolution(engine, certificate) {
   // completion, and "all completed suits are recognized" doesn't carve out an exception for
   // how the completion happened.
   groups = applyCompleteRunOverride(groups, facts);
+  // After the override, not before - so a merged run of e.g. two adjacent "Complete Run"
+  // groups is itself eligible for the Finish a Suit upgrade below, over its own full
+  // (now-merged) range, rather than being locked out by having been two separate groups a
+  // moment ago.
+  groups = mergeAdjacentSameType(groups);
   for (const group of groups) {
     const first=facts[group.startIndex],last=facts[group.endIndex];
     // A prediction about reopening space only becomes a replay label after

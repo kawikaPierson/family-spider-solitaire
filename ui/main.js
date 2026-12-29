@@ -69,6 +69,12 @@ let difficultyGame = false;
 let startingGame = false;
 let solving = false;
 let solutionJob = null;
+// A non-blocking solve of the CURRENT random deal (no catalog certificate, so knownSolution
+// started out null) - see startBackgroundSolve. Separate from solving/solutionJob, which
+// track the explicit, dialog-blocking "Show Solution" request; this one runs quietly while
+// the player keeps playing normally, so an explicit ask later often finds the answer already
+// waiting instead of starting the search from scratch.
+let backgroundSolve = null; // { seed, cancel, promise } or null
 // Appearance is purely cosmetic and independent of game rules - changing it re-renders the
 // current game immediately rather than waiting for the next new game.
 let appearance = {
@@ -474,11 +480,16 @@ async function startNewGame() {
       recordDifficultyOutcome(isWon(gameState));
     }
     cancelSolutionReplay();
+    cancelBackgroundSolve(); // the game it was searching for is about to be replaced
     const picked = difficultyEnabled ? pickDealForDifficulty(rules.suitCount, adjustedSliderValue(difficultySliderValue)) : null;
     const seed = picked?.certificate?.initialState.seed ?? picked?.seed ?? randomSeed();
     gameState = createGame(seed, rules);
     knownSolution = solutionFor(gameState, picked?.certificate);
     difficultyGame = Boolean(picked);
+    // A difficulty-pool pick already came with its own certificate above; only a genuinely
+    // unsolved deal (random, or difficulty mode on but the pool came up empty) is worth
+    // searching for quietly - see startBackgroundSolve.
+    if (!knownSolution) startBackgroundSolve(gameState);
     resetAttempt();
   } finally { startingGame = false; }
 }
@@ -506,42 +517,93 @@ async function maybeOfferNewDeal() {
   try { await openGameChoices(true); } finally { stuckPromptOpen = false; }
 }
 
+// Runs the solver worker for one seed/rules pair, independent of any UI - shared by the
+// explicit "Show Solution" request below and the quiet background solve a new random deal
+// kicks off (see startBackgroundSolve). Resolves the returned promise to a raw certificate
+// (possibly null, if no pass found one in time), 'error', or 'cancelled' - never does the
+// solutionFor(root, ...) verification/wrapping itself, since a background caller needs to
+// check knownSolution/gameState.seed again right before doing that (both can have moved on
+// by the time this settles), while the explicit caller doesn't.
+function runSolverWorker(seed, rules) {
+  let worker, timeout, settled = false, resolvePromise;
+  const progressListeners = new Set();
+  const promise = new Promise(resolve => { resolvePromise = resolve; });
+  function finish(result) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    worker?.terminate();
+    resolvePromise(result);
+  }
+  try {
+    const worker_ = worker = new Worker(new URL('./solvabilityWorker.js', import.meta.url), { type: 'module' });
+    worker_.onmessage = ({ data }) => {
+      if (data.type === 'progress') progressListeners.forEach(listener => listener(data.count));
+      else if (data.type === 'solution') finish(data.certificate);
+      else finish('error');
+    };
+    worker_.onerror = worker_.onmessageerror = () => finish('error');
+    timeout = setTimeout(() => finish(null), 18000);
+    worker_.postMessage({ type: 'solve', seed, rules });
+  } catch { finish('error'); }
+  return { promise, cancel: () => finish('cancelled'), onProgress: (listener) => progressListeners.add(listener) };
+}
+
+// Quietly starts the same search a random deal's "Show Solution" would otherwise only start
+// once asked - a difficulty-pool pick already comes with its own certificate (see
+// startNewGame), so this only ever runs for a genuinely unsolved random deal. No dialog, no
+// `solving` flag: the player keeps playing normally while it churns, and an explicit ask
+// later either finds knownSolution already filled in or adopts this same in-flight job (see
+// findSolutionForGame) instead of starting a redundant second search. Mirrors
+// suspendReplenishment's own "don't keep a mobile device awake for speculative work" concern
+// - this is one bounded (max 18s) search per deal, not a repeating loop like the difficulty
+// pool's own refill, but still skipped outright while the tab is hidden, same as that is.
+function startBackgroundSolve(root) {
+  if (document.hidden) return;
+  suspendReplenishment(true);
+  const job = runSolverWorker(root.seed, root.rules);
+  backgroundSolve = { seed: root.seed, ...job };
+  job.promise.then(result => {
+    if (backgroundSolve?.seed === root.seed) backgroundSolve = null;
+    suspendReplenishment(false);
+    if (result && result !== 'error' && result !== 'cancelled' && !solving &&
+        gameState?.seed === root.seed && !knownSolution) {
+      // Re-derive from the CURRENT gameState.rules, not root's own (possibly stale by now -
+      // e.g. onAllowEmptyDealChange can flip a rule mid-search without changing the seed) -
+      // solutionFor's own verification then catches a certificate that's no longer legal
+      // under whatever rule changed, same safety net onAllowEmptyDealChange relies on itself.
+      knownSolution = solutionFor(createGame(gameState.seed, gameState.rules), result);
+      persistGameSession();
+    }
+  });
+}
+
+function cancelBackgroundSolve() {
+  backgroundSolve?.cancel();
+  backgroundSolve = null;
+}
+
 // The replay is a separate, read-only walkthrough of the solver's path.
 // A missing proof starts a bounded, cancelable search from the original deal,
 // never from the player's potentially blocked position.
 function findSolutionForGame(root) {
-  suspendReplenishment(true);
   solving = true;
   const dialog = showConfirm('Looking for a solution from the opening deal…', { searching:true });
-  const workerUrl = new URL('./solvabilityWorker.js', import.meta.url);
-  return new Promise(resolve => {
-    let worker;
-    let timeout;
-    function finish(result) {
-      if (solutionJob !== cancel) return;
-      clearTimeout(timeout);
-      worker?.terminate();
-      solutionJob = null;
-      solving = false;
-      if (!confirmDialogEl.hidden) confirmCancelButton.click();
-      suspendReplenishment(false);
-      resolve(result);
-    }
-    const cancel = () => finish('cancelled');
-    solutionJob = cancel;
-    dialog.then(cancel);
-    try {
-      worker = new Worker(workerUrl, { type: 'module' });
-      worker.onmessage = ({ data }) => {
-        if (solutionJob !== cancel) return;
-        if (data.type === 'progress') confirmMessageEl.textContent = 'Looking for a solution… ' + data.count + ' of 9 searches checked.';
-        else if (data.type === 'solution') finish(solutionFor(root, data.certificate));
-        else finish('error');
-      };
-      worker.onerror = worker.onmessageerror = () => finish('error');
-      timeout = setTimeout(() => finish(null), 18000);
-      worker.postMessage({ type: 'solve', seed: root.seed, rules: root.rules });
-    } catch { finish('error'); }
+  // Adopt startBackgroundSolve's own in-flight job for this exact deal, if there is one,
+  // rather than paying for a second redundant search - it's already suspended replenishment
+  // and started its own worker, so only a fresh one needs either of those.
+  const adopted = backgroundSolve?.seed === root.seed ? backgroundSolve : null;
+  if (adopted) backgroundSolve = null; else suspendReplenishment(true);
+  const job = adopted ?? runSolverWorker(root.seed, root.rules);
+  job.onProgress(count => { confirmMessageEl.textContent = 'Looking for a solution… ' + count + ' of 9 searches checked.'; });
+  let settled = false;
+  dialog.then(() => { if (!settled) job.cancel(); });
+  return job.promise.then(result => {
+    settled = true;
+    solving = false;
+    if (!confirmDialogEl.hidden) confirmCancelButton.click();
+    suspendReplenishment(false);
+    return result === 'cancelled' || result === 'error' ? result : solutionFor(root, result);
   });
 }
 
@@ -1347,6 +1409,7 @@ document.addEventListener('visibilitychange', () => {
     flushPendingRunCompletion();
     persistGameSession();
     persistElapsedSeconds(); // capture whatever's accrued right now, rather than waiting for the next periodic tick that won't come while hidden
+    cancelBackgroundSolve(); // don't keep searching while nobody's even looking at the tab - same concern as suspendReplenishment's own hidden-tab check
   }
 });
 window.addEventListener('pagehide', () => {

@@ -1225,7 +1225,15 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 #undoButton, :root[data-handedness="left"] #hintButton { right: max(10px, var(--safe-right)); }
 #hintButton, :root[data-handedness="left"] #undoButton { left: max(10px, var(--safe-left)); }
 .solutionStepButton { width: clamp(50px, 12vw, 75px); min-height: 48px; }
-.solutionSectionHint { left: 0; max-width: min(50vw, 14rem); white-space: normal; }
+/* max-width/white-space only - NOT left, which the base rule above already sets to 50%
+   (paired with its own transform: translateX(-50%) for true centering over the button).
+   A left:0 here would fight that pairing: it'd override left alone, leaving the base
+   rule's translateX(-50%) still in effect but now centered on the button's LEFT EDGE
+   instead of its middle - visibly dragging the pill off toward Play, away from the Next
+   button it's actually describing. Contrast the landscape-narrow override further down,
+   which also changes left but explicitly resets transform: none alongside it - the correct
+   way to repoint this away from center, which this rule never meant to do at all. */
+.solutionSectionHint { max-width: min(50vw, 14rem); white-space: normal; }
 .settingsPanel {
   box-sizing: border-box;
   width: min(440px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
