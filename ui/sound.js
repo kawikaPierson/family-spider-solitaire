@@ -23,6 +23,16 @@ export const SOUND_PATHS = {
 
 const preloaded = {};
 
+// 0..1 fraction of the Settings > Personalization volume slider. Deliberately gates playSound
+// below on the value itself, not just a lower gain - at 0 the point is to never call .play()
+// at all, so this app never requests an audio session/focus that could interrupt whatever
+// else the player is listening to (see playSound).
+let volume = 1;
+
+export function setVolume(fraction) {
+  volume = Math.max(0, Math.min(1, fraction));
+}
+
 function pathFor(name, variant) {
   const entry = SOUND_PATHS[name];
   return Array.isArray(entry) ? entry[variant ?? 0] : entry;
@@ -45,8 +55,9 @@ function getTemplate(name, variant) {
 // file, autoplay policy before any gesture) are swallowed - sound is never a gameplay
 // dependency.
 export function playSound(name, variant) {
+  if (volume <= 0) return;
   const instance = getTemplate(name, variant).cloneNode();
-  instance.volume = 0.6;
+  instance.volume = 0.6 * volume;
   instance.play().catch(() => {});
 }
 

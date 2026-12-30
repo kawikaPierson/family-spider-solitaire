@@ -13,7 +13,7 @@ import {
   getSlotThumbnailUrl, renderPreviewSvgText, rotateBitmapToCanvas, getPhotosVersion,
 } from './facePhotos.js';
 import { encodeSession, decodeSession, solutionFor } from '../engine/session.js';
-import { playSound, playRandomSound } from './audioAdapter.js';
+import { playSound, playRandomSound, setVolume } from './audioAdapter.js';
 import {
   pickDealForDifficulty,
   setDifficultyMode, suspendReplenishment,
@@ -60,8 +60,8 @@ function resolveHotkeyConflicts() {
 // shuffle, and where on the 0-100 easy-hard slider - a deal-SELECTION preference, not an
 // engine rule, so it's tracked separately from currentRuleSelections()/gameState.rules. See
 // solvableDealManager.js.
-let difficultyEnabled = false;
-let difficultySliderValue = 50;
+let difficultyEnabled = true; // new installs only - loadSavedDefaults overrides for everyone else
+let difficultySliderValue = 35; // ~1/3 of the easy-hard range
 // Only verified solutions are replayable. They come from the catalog or an
 // explicit search, and survive a restart or reload of the same deal.
 let knownSolution = null;
@@ -100,6 +100,7 @@ let appearance = {
   showTimer: false,
   dimInvalidCards: true, // default: dim/desaturate a face-up card that isn't currently movable
   keyboardMode: false, // opt-in arrow-key/Enter card selection - see keyboardModeActive below
+  soundVolume: 50, // 0-100; 0 is a real mute, not just inaudible - see setVolume/sound.js
 };
 
 // True if EITHER the OS-level prefers-reduced-motion is set, OR the player has explicitly
@@ -147,6 +148,10 @@ const completedRowEl = document.getElementById('completedRow');
 const settingsButton = document.getElementById('settingsButton');
 const settingsPanelEl = document.getElementById('settingsPanel');
 const settingsBackdropEl = document.getElementById('settingsBackdrop');
+const settingsTabGameButton = document.getElementById('settingsTabGame');
+const settingsTabFeelButton = document.getElementById('settingsTabFeel');
+const settingsTabPanelGameEl = document.getElementById('settingsTabPanelGame');
+const settingsTabPanelFeelEl = document.getElementById('settingsTabPanelFeel');
 const undoHotkeyButton = document.getElementById('undoHotkeyButton');
 const hintHotkeyButton = document.getElementById('hintHotkeyButton');
 const selectLeftHotkeyButton = document.getElementById('selectLeftHotkeyButton');
@@ -157,6 +162,12 @@ const moveHotkeyButton = document.getElementById('moveHotkeyButton');
 const hotkeysSection = document.getElementById('hotkeysSection');
 const keyboardModeCheckbox = document.getElementById('keyboardModeCheckbox');
 const keyboardModeHotkeysEl = document.getElementById('keyboardModeHotkeys');
+const soundMuteButton = document.getElementById('soundMuteButton');
+const soundWaveIcon = document.getElementById('soundWaveIcon');
+const soundMuteSlashIcon = document.getElementById('soundMuteSlashIcon');
+const soundVolumeDecreaseButton = document.getElementById('soundVolumeDecreaseButton');
+const soundVolumeIncreaseButton = document.getElementById('soundVolumeIncreaseButton');
+const soundVolumeSlider = document.getElementById('soundVolumeSlider');
 const backgroundSelect = document.getElementById('backgroundSelect');
 const faceDeckSelect = document.getElementById('faceDeckSelect');
 const fourColorCheckbox = document.getElementById('fourColorCheckbox');
@@ -195,7 +206,6 @@ const confirmMessageEl = document.getElementById('confirmMessage');
 const confirmOkButton = document.getElementById('confirmOkButton');
 const confirmCancelButton = document.getElementById('confirmCancelButton');
 const confirmThirdButton = document.getElementById('confirmThirdButton');
-const saveDefaultsButton = document.getElementById('saveDefaultsButton');
 const offlineStatusText = document.getElementById('offlineStatusText');
 const buildVersionText = document.getElementById('buildVersionText');
 const updateAvailableRow = document.getElementById('updateAvailableRow');
@@ -209,7 +219,7 @@ const installInfoCloseButton = document.getElementById('installInfoCloseButton')
 
 // All choices are explicit. Opening this dialog never gives up a deal.
 // The same dialog hosts the cancellable search, with only Cancel available.
-function showConfirm(message, { gameChoices = false, searching = false } = {}) {
+function showConfirm(message, { gameChoices = false, searching = false, cancelLabel } = {}) {
   return new Promise(resolve => {
     const previousFocus = document.activeElement;
     confirmMessageEl.textContent = message;
@@ -218,7 +228,7 @@ function showConfirm(message, { gameChoices = false, searching = false } = {}) {
     confirmBackdropEl.hidden = false;
     confirmOkButton.hidden = searching;
     confirmOkButton.textContent = gameChoices ? 'New Game' : 'OK';
-    confirmCancelButton.textContent = searching ? 'Cancel search' : 'Cancel';
+    confirmCancelButton.textContent = cancelLabel ?? (searching ? 'Cancel search' : 'Cancel');
     restartButton.hidden = !gameChoices || (solutionReplayState === 'idle' && !history.length && !isWon(gameState));
     confirmThirdButton.hidden = !gameChoices || solutionReplayState !== 'idle';
     confirmThirdButton.textContent = isWon(gameState) ? 'Suggested Solution' : 'Show Solution';
@@ -249,9 +259,10 @@ function showConfirm(message, { gameChoices = false, searching = false } = {}) {
   });
 }
 
-// ---- Saved default settings: lets the player set up appearance/rules/hotkeys once and
-// have every future session (and every "New Game") start from that instead of the
-// hardcoded defaults above. Lives in localStorage - this device only, nothing remote. ----
+// ---- Saved default settings: every appearance/rules/hotkey change persists immediately
+// (see persistSettingsAsDefault, called from each control's listener below), so every future
+// session (and every "New Game") starts from whatever was last set rather than the hardcoded
+// defaults above. Lives in localStorage - this device only, nothing remote. ----
 const SETTINGS_STORAGE_KEY = 'spiderSolitaire.savedSettings.v1';
 
 function loadSavedDefaults() {
@@ -281,24 +292,14 @@ function applySavedDefaults(saved) {
     allowEmptyDealCheckbox.checked = Boolean(saved.rules.allowDealOnEmptyColumn);
   }
   difficultyEnabled = Boolean(saved.difficultyEnabled);
-  difficultyEnabledCheckbox.checked = difficultyEnabled;
-  difficultySliderRow.hidden = !difficultyEnabled;
   if (Number.isFinite(saved.difficultySliderValue)) difficultySliderValue = Math.max(0, Math.min(100, saved.difficultySliderValue));
-  difficultySlider.value = String(difficultySliderValue);
-  // Must run before updateDifficultySliderFill - its "hard" end reads --felt-dark live, which
-  // isn't the saved background's actual value until data-background is applied to <html>.
-  applyRootAttributes();
-  updateDifficultySliderFill();
   for (const action of Object.keys(hotkeys)) HOTKEY_BUTTONS[action].textContent = hotkeyLabel(hotkeys[action]);
 }
 
-function saveCurrentAsDefault() {
+function persistSettingsAsDefault() {
   const saved = { appearance, hotkeys, rules: currentRuleSelections(), difficultyEnabled, difficultySliderValue };
   try {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(saved));
-    const original = saveDefaultsButton.textContent;
-    saveDefaultsButton.textContent = 'Saved!';
-    setTimeout(() => { saveDefaultsButton.textContent = original; }, 1200);
   } catch {
     // See loadSavedDefaults above - same silent-fail reasoning.
   }
@@ -449,6 +450,70 @@ function nudgeDifficultySlider(direction) {
   updateDifficultySliderFill();
 }
 
+// ---- Sound volume: the slider's own fill reuses the difficulty slider's track styling, but
+// at a fixed brass fill (--fill-color stays at its CSS default) rather than one that shifts
+// color with position, so only --fill-percent needs setting here. ----
+
+function updateSoundVolumeSliderFill() {
+  soundVolumeSlider.style.setProperty('--fill-percent', `${soundVolumeSlider.value}%`);
+}
+
+function updateSoundMuteIcon() {
+  const muted = Number(soundVolumeSlider.value) === 0;
+  soundMuteButton.setAttribute('aria-pressed', String(muted));
+  soundMuteButton.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  soundMuteButton.classList.toggle('muted', muted);
+  soundWaveIcon.hidden = muted;
+  soundMuteSlashIcon.hidden = !muted;
+}
+
+let lastVolumePreviewAt = 0;
+
+// An audible sample of the level just set - the card-fan/redeal clip, reused rather than
+// adding a dedicated asset. Throttled so a fast drag across the whole range doesn't pile up
+// overlapping plays; silent on its own at volume 0, since playSound already skips calling
+// .play() at all there (see sound.js).
+function previewSoundVolume() {
+  const now = performance.now();
+  if (now - lastVolumePreviewAt < 150) return;
+  lastVolumePreviewAt = now;
+  playSound('redeal');
+}
+
+function applySoundVolume() {
+  appearance = { ...appearance, soundVolume: Number(soundVolumeSlider.value) };
+  setVolume(appearance.soundVolume / 100);
+  updateSoundVolumeSliderFill();
+  updateSoundMuteIcon();
+  previewSoundVolume();
+}
+
+function onSoundVolumeSliderChange() {
+  applySoundVolume();
+}
+
+const SOUND_VOLUME_STEP = 5;
+
+function nudgeSoundVolume(direction) {
+  soundVolumeSlider.value = String(Math.min(100, Math.max(0, Number(soundVolumeSlider.value) + direction * SOUND_VOLUME_STEP)));
+  applySoundVolume();
+}
+
+// Remembers the level to restore on un-mute, since the slider itself gets driven to 0 while
+// muted and can't also hold "what it was before" - a fresh session with nothing muted yet
+// falls back to full rather than to 0.
+let soundVolumeBeforeMute = 100;
+
+function onSoundMuteToggle() {
+  if (Number(soundVolumeSlider.value) > 0) {
+    soundVolumeBeforeMute = Number(soundVolumeSlider.value);
+    soundVolumeSlider.value = '0';
+  } else {
+    soundVolumeSlider.value = String(soundVolumeBeforeMute);
+  }
+  applySoundVolume();
+}
+
 async function openGameChoices(stuck = false) {
   if (!gameState || startingGame || solving || !confirmDialogEl.hidden || !settingsPanelEl.hidden) return;
   pauseSolutionReplay();
@@ -458,7 +523,7 @@ async function openGameChoices(stuck = false) {
   const message = stuck ? 'No productive moves or deals remain. Choose what to do next.' :
     solutionReplayState !== 'idle' ? 'Leave the solution replay?' :
     '';
-  const answer = await showConfirm(message, { gameChoices:true });
+  const answer = await showConfirm(message, { gameChoices:true, cancelLabel: stuck ? 'Keep Trying' : undefined });
   if (answer === 'confirm') return startNewGame();
   if (answer === 'restart') return restartGame();
   if (answer === 'third') return requestSolution();
@@ -2568,6 +2633,44 @@ boardEl.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---- Settings panel + hotkeys ----
 
+// Which of the two tabs is showing persists across sessions (own localStorage key, separate
+// from the settings blob above) - so reopening Settings later lands back on whichever one was
+// last in view instead of always resetting to Game.
+const SETTINGS_TAB_STORAGE_KEY = 'spiderSolitaire.settingsTab.v1';
+const SETTINGS_TABS = {
+  game: { button: settingsTabGameButton, panel: settingsTabPanelGameEl },
+  feel: { button: settingsTabFeelButton, panel: settingsTabPanelFeelEl },
+};
+let activeSettingsTab = 'game';
+
+function switchSettingsTab(tab) {
+  if (!SETTINGS_TABS[tab]) tab = 'game';
+  activeSettingsTab = tab;
+  for (const [id, { button, panel }] of Object.entries(SETTINGS_TABS)) {
+    const active = id === tab;
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+    panel.hidden = !active;
+  }
+  try {
+    localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, tab);
+  } catch {
+    // See loadSavedDefaults above - same silent-fail reasoning.
+  }
+}
+
+function loadSettingsTab() {
+  try {
+    return localStorage.getItem(SETTINGS_TAB_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+settingsTabGameButton.addEventListener('click', () => switchSettingsTab('game'));
+settingsTabFeelButton.addEventListener('click', () => switchSettingsTab('feel'));
+switchSettingsTab(loadSettingsTab() || 'game');
+
 function openSettings() {
   pauseSolutionReplay();
   cancelHintSequence();
@@ -2576,7 +2679,7 @@ function openSettings() {
   settingsPanelEl.hidden = false;
   settingsBackdropEl.hidden = false;
   settingsButton.setAttribute('aria-expanded', 'true');
-  suitCountSelect.focus({preventScroll:true});
+  SETTINGS_TABS[activeSettingsTab].button.focus({preventScroll:true});
   // Cheap to recheck all three, and this is the one place a player actually looks for any
   // of them - refreshUpdateStatus in particular is what hides a stale "update available"
   // row rather than leaving it sitting there forever once first shown.
@@ -2678,6 +2781,7 @@ function onGlobalKeyDown(event) {
     HOTKEY_BUTTONS[action].textContent = hotkeyLabel(newKey);
     HOTKEY_BUTTONS[action].classList.remove('listening');
     listeningForHotkeyAction = null;
+    persistSettingsAsDefault();
     return;
   }
   // Deliberately NOT excluded by focus sitting on a <button> (unlike the hotkey guard just
@@ -2763,6 +2867,13 @@ function populateAppearanceSelects() {
   dimInvalidCardsCheckbox.checked = appearance.dimInvalidCards;
   keyboardModeCheckbox.checked = appearance.keyboardMode;
   keyboardModeHotkeysEl.hidden = !appearance.keyboardMode;
+  soundVolumeSlider.value = String(appearance.soundVolume);
+  updateSoundVolumeSliderFill();
+  updateSoundMuteIcon();
+  difficultyEnabledCheckbox.checked = difficultyEnabled;
+  difficultySliderRow.hidden = !difficultyEnabled;
+  difficultySlider.value = String(difficultySliderValue);
+  setVolume(appearance.soundVolume / 100);
 }
 
 // Syncs every appearance choice that's expressed as a root data-attribute (rather than
@@ -3620,11 +3731,11 @@ for (const action of Object.keys(HOTKEY_BUTTONS)) {
   HOTKEY_BUTTONS[action].addEventListener('click', () => startListeningForHotkey(action));
 }
 window.addEventListener('keydown', onGlobalKeyDown);
-suitCountSelect.addEventListener('change', updateFourColorVisibility);
-backgroundSelect.addEventListener('change', onBackgroundChange);
-faceDeckSelect.addEventListener('change', onFaceDeckChange);
-fourColorCheckbox.addEventListener('change', onFaceDeckChange);
-personalPhotosCheckbox.addEventListener('change', onPersonalPhotosToggleChange);
+suitCountSelect.addEventListener('change', () => { updateFourColorVisibility(); persistSettingsAsDefault(); });
+backgroundSelect.addEventListener('change', () => { onBackgroundChange(); persistSettingsAsDefault(); });
+faceDeckSelect.addEventListener('change', () => { onFaceDeckChange(); persistSettingsAsDefault(); });
+fourColorCheckbox.addEventListener('change', () => { onFaceDeckChange(); persistSettingsAsDefault(); });
+personalPhotosCheckbox.addEventListener('change', () => { onPersonalPhotosToggleChange(); persistSettingsAsDefault(); });
 initPhotoSlotHandlers();
 photoFileInput.addEventListener('change', onPhotoFileChosen);
 photoCropCanvas.addEventListener('pointerdown', onCropPointerDown);
@@ -3638,19 +3749,24 @@ photoCropResetButton.addEventListener('click', resetCropperFraming);
 photoCropCancelButton.addEventListener('click', onPhotoCropCancel);
 photoCropUseButton.addEventListener('click', onPhotoCropUse);
 photoCropBackdropEl.addEventListener('click', createArmedAction(() => flashArmPulse(photoCropDialogEl), onPhotoCropCancel));
-backSelect.addEventListener('change', onBackChange);
-handednessSelect.addEventListener('change', onHandednessChange);
-allowEmptyDealCheckbox.addEventListener('change', onAllowEmptyDealChange);
-difficultyEnabledCheckbox.addEventListener('change', onDifficultyEnabledChange);
+backSelect.addEventListener('change', () => { onBackChange(); persistSettingsAsDefault(); });
+handednessSelect.addEventListener('change', () => { onHandednessChange(); persistSettingsAsDefault(); });
+allowEmptyDealCheckbox.addEventListener('change', () => { onAllowEmptyDealChange(); persistSettingsAsDefault(); });
+difficultyEnabledCheckbox.addEventListener('change', () => { onDifficultyEnabledChange(); persistSettingsAsDefault(); });
 difficultySlider.addEventListener('input', onDifficultySliderChange);
-difficultyDecreaseButton.addEventListener('click', () => nudgeDifficultySlider(-1));
-difficultyIncreaseButton.addEventListener('click', () => nudgeDifficultySlider(1));
-portraitSingleRowCheckbox.addEventListener('change', onPortraitSingleRowChange);
-reducedMotionCheckbox.addEventListener('change', onReducedMotionChange);
-dimInvalidCardsCheckbox.addEventListener('change', onDimInvalidCardsChange);
-keyboardModeCheckbox.addEventListener('change', onKeyboardModeChange);
-showTimerCheckbox.addEventListener('change', onShowTimerChange);
-saveDefaultsButton.addEventListener('click', saveCurrentAsDefault);
+difficultySlider.addEventListener('change', persistSettingsAsDefault);
+difficultyDecreaseButton.addEventListener('click', () => { nudgeDifficultySlider(-1); persistSettingsAsDefault(); });
+difficultyIncreaseButton.addEventListener('click', () => { nudgeDifficultySlider(1); persistSettingsAsDefault(); });
+soundVolumeSlider.addEventListener('input', onSoundVolumeSliderChange);
+soundVolumeSlider.addEventListener('change', persistSettingsAsDefault);
+soundMuteButton.addEventListener('click', () => { onSoundMuteToggle(); persistSettingsAsDefault(); });
+soundVolumeDecreaseButton.addEventListener('click', () => { nudgeSoundVolume(-1); persistSettingsAsDefault(); });
+soundVolumeIncreaseButton.addEventListener('click', () => { nudgeSoundVolume(1); persistSettingsAsDefault(); });
+portraitSingleRowCheckbox.addEventListener('change', () => { onPortraitSingleRowChange(); persistSettingsAsDefault(); });
+reducedMotionCheckbox.addEventListener('change', () => { onReducedMotionChange(); persistSettingsAsDefault(); });
+dimInvalidCardsCheckbox.addEventListener('change', () => { onDimInvalidCardsChange(); persistSettingsAsDefault(); });
+keyboardModeCheckbox.addEventListener('change', () => { onKeyboardModeChange(); persistSettingsAsDefault(); });
+showTimerCheckbox.addEventListener('change', () => { onShowTimerChange(); persistSettingsAsDefault(); });
 installButton.addEventListener('click', onInstallButtonClick);
 installInfoCloseButton.addEventListener('click', closeInstallInfo);
 installInfoBackdropEl.addEventListener('click', createArmedAction(() => flashArmPulse(installInfoDialogEl), closeInstallInfo));
@@ -3684,10 +3800,12 @@ window.addEventListener('orientationchange', () => setTimeout(recomputeOverlapSo
 
 const savedDefaults = loadSavedDefaults();
 if (savedDefaults) applySavedDefaults(savedDefaults);
-else updateDifficultySliderFill(); // applySavedDefaults does this itself when there's something to load
 populateAppearanceSelects();
 updateFourColorVisibility();
 applyRootAttributes();
+// Must run after applyRootAttributes - its "hard" end reads --felt-dark live, which isn't
+// the chosen background's actual value until data-background is applied to <html>.
+updateDifficultySliderFill();
 if (appearance.personalPhotosEnabled) for (const rankId of PHOTO_RANK_IDS) warmPersonalFaceCache(rankId);
 // Load the bundled catalog once. No background search until a rated deal is used.
 initializeDifficultyPools();

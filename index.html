@@ -91,7 +91,13 @@
       </button>
     </header>
 
+    <div class="settingsTabs" role="tablist" aria-label="Settings sections">
+      <button type="button" class="settingsTab" id="settingsTabGame" role="tab" aria-selected="true" aria-controls="settingsTabPanelGame">Game</button>
+      <button type="button" class="settingsTab" id="settingsTabFeel" role="tab" aria-selected="false" aria-controls="settingsTabPanelFeel" tabindex="-1">Feel</button>
+    </div>
+
     <div class="settingsBody">
+      <div class="settingsTabPanel" id="settingsTabPanelGame" role="tabpanel" aria-labelledby="settingsTabGame">
       <section>
         <h3>Gameplay</h3>
         <div class="settingsRow">
@@ -130,7 +136,97 @@
       </section>
 
       <section>
-        <h3>Appearance</h3>
+        <h3>Controls</h3>
+        <div class="settingsRow">
+          <span id="handednessLabel">Handedness</span>
+          <select id="handednessSelect" aria-labelledby="handednessLabel">
+            <option value="right">Right-handed</option>
+            <option value="left">Left-handed</option>
+          </select>
+          <div class="settingsSegments" data-setting-target="handednessSelect" role="group" aria-labelledby="handednessLabel" hidden>
+            <button type="button" data-value="left" aria-pressed="false">Left</button>
+            <button type="button" data-value="right" aria-pressed="false">Right</button>
+          </div>
+        </div>
+        <div id="hotkeysSection" class="settingsHotkeys">
+          <label class="checkboxRow">
+            <input type="checkbox" id="keyboardModeCheckbox" class="bigCheckbox">
+            Keyboard mode
+          </label>
+          <div class="settingsRow">
+            Undo
+            <button id="undoHotkeyButton" class="hotkeyButton" type="button">U</button>
+          </div>
+          <div class="settingsRow">
+            Hint
+            <button id="hintHotkeyButton" class="hotkeyButton" type="button">H</button>
+          </div>
+          <div id="keyboardModeHotkeys" hidden>
+            <div class="settingsRow">
+              Select left
+              <button id="selectLeftHotkeyButton" class="hotkeyButton" type="button">A</button>
+            </div>
+            <div class="settingsRow">
+              Select right
+              <button id="selectRightHotkeyButton" class="hotkeyButton" type="button">D</button>
+            </div>
+            <div class="settingsRow">
+              Select up
+              <button id="selectUpHotkeyButton" class="hotkeyButton" type="button">W</button>
+            </div>
+            <div class="settingsRow">
+              Select down
+              <button id="selectDownHotkeyButton" class="hotkeyButton" type="button">S</button>
+            </div>
+            <div class="settingsRow">
+              Move selected card
+              <button id="moveHotkeyButton" class="hotkeyButton" type="button">Enter</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="settingsApp">
+        <h3>App</h3>
+        <!-- Available updates remain visible even while the technical details are collapsed. -->
+        <div class="settingsRow" id="updateAvailableRow" hidden>
+          <span>An update has downloaded.</span>
+          <button id="updateNowButton" type="button">Update Now</button>
+        </div>
+        <button id="installButton" type="button">Install App</button>
+        <details class="settingsDetails">
+          <summary>About &amp; updates</summary>
+          <div class="settingsDetailsBody">
+            <p id="offlineStatusText">Checking offline readiness…</p>
+            <p id="buildVersionText" class="buildVersionText"></p>
+            <button id="checkForUpdatesButton" type="button" hidden>Check for Updates</button>
+            <button id="copyBugReportButton" type="button">Copy Bug Report</button>
+          </div>
+        </details>
+      </section>
+      </div>
+
+      <div class="settingsTabPanel" id="settingsTabPanelFeel" role="tabpanel" aria-labelledby="settingsTabFeel" hidden>
+      <section>
+        <h3>Personalization</h3>
+        <div class="settingsRow soundVolumeControls">
+          <button id="soundMuteButton" class="difficultyNudge soundNudge" type="button" aria-label="Mute sound" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M3 10v4h4l5 5V5l-5 5H3z" fill="currentColor"/>
+              <g id="soundWaveIcon">
+                <path d="M16.5 12a4.5 4.5 0 0 0-2.5-4.03v8.06a4.5 4.5 0 0 0 2.5-4.03z" fill="currentColor"/>
+                <path d="M14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z" fill="currentColor"/>
+              </g>
+              <g id="soundMuteSlashIcon" hidden>
+                <path d="M14 6l7 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path d="M21 6l-7 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </g>
+            </svg>
+          </button>
+          <button id="soundVolumeDecreaseButton" class="difficultyNudge soundNudge" type="button" aria-label="Decrease sound volume"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><polygon points="12,2 4,8 12,14" fill="currentColor"/></svg></button>
+          <input type="range" id="soundVolumeSlider" min="0" max="100" step="5" value="50" aria-label="Sound volume" autocomplete="off">
+          <button id="soundVolumeIncreaseButton" class="difficultyNudge soundNudge" type="button" aria-label="Increase sound volume"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><polygon points="4,2 12,8 4,14" fill="currentColor"/></svg></button>
+        </div>
       <label class="settingsRow">Background
         <select id="backgroundSelect">
           <option value="green-felt">Green Felt</option>
@@ -203,58 +299,6 @@
         </div>
       </section>
 
-      <section>
-        <h3>Controls</h3>
-        <div class="settingsRow">
-          <span id="handednessLabel">Handedness</span>
-          <select id="handednessSelect" aria-labelledby="handednessLabel">
-            <option value="right">Right-handed</option>
-            <option value="left">Left-handed</option>
-          </select>
-          <div class="settingsSegments" data-setting-target="handednessSelect" role="group" aria-labelledby="handednessLabel" hidden>
-            <button type="button" data-value="left" aria-pressed="false">Left</button>
-            <button type="button" data-value="right" aria-pressed="false">Right</button>
-          </div>
-        </div>
-        <div id="hotkeysSection" class="settingsHotkeys">
-          <label class="checkboxRow">
-            <input type="checkbox" id="keyboardModeCheckbox" class="bigCheckbox">
-            Keyboard mode
-          </label>
-          <div class="settingsRow">
-            Undo
-            <button id="undoHotkeyButton" class="hotkeyButton" type="button">U</button>
-          </div>
-          <div class="settingsRow">
-            Hint
-            <button id="hintHotkeyButton" class="hotkeyButton" type="button">H</button>
-          </div>
-          <div id="keyboardModeHotkeys" hidden>
-            <div class="settingsRow">
-              Select left
-              <button id="selectLeftHotkeyButton" class="hotkeyButton" type="button">A</button>
-            </div>
-            <div class="settingsRow">
-              Select right
-              <button id="selectRightHotkeyButton" class="hotkeyButton" type="button">D</button>
-            </div>
-            <div class="settingsRow">
-              Select up
-              <button id="selectUpHotkeyButton" class="hotkeyButton" type="button">W</button>
-            </div>
-            <div class="settingsRow">
-              Select down
-              <button id="selectDownHotkeyButton" class="hotkeyButton" type="button">S</button>
-            </div>
-            <div class="settingsRow">
-              Move selected card
-              <button id="moveHotkeyButton" class="hotkeyButton" type="button">Enter</button>
-            </div>
-          </div>
-          <p class="hint">Select a shortcut, then press the key you want to assign.</p>
-        </div>
-      </section>
-
       <section class="checkboxSection">
         <h3>Display</h3>
         <div class="settingsRow portraitLayoutRow">
@@ -287,29 +331,7 @@
           Dim cards that can't be moved
         </label>
       </section>
-
-      <section class="settingsDefaults">
-        <button id="saveDefaultsButton" type="button">Save as Default</button>
-      </section>
-
-      <section class="settingsApp">
-        <h3>App</h3>
-        <!-- Available updates remain visible even while the technical details are collapsed. -->
-        <div class="settingsRow" id="updateAvailableRow" hidden>
-          <span>An update has downloaded.</span>
-          <button id="updateNowButton" type="button">Update Now</button>
-        </div>
-        <button id="installButton" type="button">Install App</button>
-        <details class="settingsDetails">
-          <summary>About &amp; updates</summary>
-          <div class="settingsDetailsBody">
-            <p id="offlineStatusText">Checking offline readiness…</p>
-            <p id="buildVersionText" class="buildVersionText"></p>
-            <button id="checkForUpdatesButton" type="button" hidden>Check for Updates</button>
-            <button id="copyBugReportButton" type="button">Copy Bug Report</button>
-          </div>
-        </details>
-      </section>
+      </div>
     </div>
   </div>
   <div id="settingsBackdrop" class="settingsBackdrop" hidden></div>

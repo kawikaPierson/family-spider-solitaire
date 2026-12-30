@@ -916,7 +916,12 @@ html, body {
   margin-top: 0;
 }
 
-.difficultySliderControls input[type='range'] {
+/* Sound volume reuses the difficulty slider's nudge-arrow/filled-track look (see below) -
+   just its own row spacing, since it sits under a section heading rather than under labels. */
+.soundVolumeControls { gap: 0.1rem; }
+
+.difficultySliderControls input[type='range'],
+.soundVolumeControls input[type='range'] {
   flex: 1;
   cursor: pointer;
   height: 1.6rem;
@@ -936,13 +941,15 @@ html, body {
 
 /* Duplicated across the two vendor-prefixed track pseudo-elements; there's no unprefixed
    standard for styling a range track's fill. */
-.difficultySliderControls input[type='range']::-webkit-slider-runnable-track {
+.difficultySliderControls input[type='range']::-webkit-slider-runnable-track,
+.soundVolumeControls input[type='range']::-webkit-slider-runnable-track {
   height: 0.5rem;
   border-radius: 999px;
   background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--settings-line, var(--felt-dark)) var(--fill-percent), var(--settings-line, var(--felt-dark)) 100%);
 }
 
-.difficultySliderControls input[type='range']::-moz-range-track {
+.difficultySliderControls input[type='range']::-moz-range-track,
+.soundVolumeControls input[type='range']::-moz-range-track {
   height: 0.5rem;
   border-radius: 999px;
   background: linear-gradient(to right, var(--fill-color) 0%, var(--fill-color) var(--fill-percent), var(--settings-line, var(--felt-dark)) var(--fill-percent), var(--settings-line, var(--felt-dark)) 100%);
@@ -950,7 +957,8 @@ html, body {
 
 /* A neutral ivory thumb (rather than color-matching the gradient) stays legible at any
    position along it, including right over the darkest purple end. */
-.difficultySliderControls input[type='range']::-webkit-slider-thumb {
+.difficultySliderControls input[type='range']::-webkit-slider-thumb,
+.soundVolumeControls input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 1.3rem;
@@ -962,7 +970,8 @@ html, body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
-.difficultySliderControls input[type='range']::-moz-range-thumb {
+.difficultySliderControls input[type='range']::-moz-range-thumb,
+.soundVolumeControls input[type='range']::-moz-range-thumb {
   width: 1.3rem;
   height: 1.3rem;
   border-radius: 50%;
@@ -999,6 +1008,14 @@ html, body {
     drop-shadow(1.5px 1.5px 0.5px rgba(0, 0, 0, 0.7))
     drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
 }
+
+/* Sound controls opt out of the beveled-triangle shadow above - flat icons instead. */
+.soundNudge svg { filter: none; }
+
+/* Set from JS (updateSoundMuteIcon in main.js) the instant the slider hits 0 - greys out the
+   speaker icon (cone, and the X swapped in for the wave arcs) rather than leaving it brass,
+   so the button itself reads as "off" at a glance, not just the icon's internal shape. */
+#soundMuteButton.muted { color: var(--settings-muted); }
 
 .difficultyNudge:active {
   color: var(--ivory);
@@ -1040,7 +1057,6 @@ html, body {
   cursor: pointer;
 }
 
-#saveDefaultsButton,
 #installButton,
 #updateNowButton,
 #checkForUpdatesButton,
@@ -1304,13 +1320,47 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   color: var(--felt-deep);
 }
 #settingsPanel #closeSettingsButton svg { width: 22px; height: 22px; }
+#settingsPanel .settingsTabs {
+  display: flex;
+  gap: .35rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--settings-line);
+}
+/* Card-catalog look: each tab is its own raised card with top corners rounded; the
+   `top: 1px` nudge drops it exactly onto .settingsTabs' own border-bottom line above, so the
+   SELECTED tab's bottom edge (colored to match the body behind it, not the line) paints over
+   that one segment and visually fuses the tab into the panel - the rest stay divided from it. */
+#settingsPanel .settingsTab {
+  flex: 1;
+  position: relative;
+  top: 1px;
+  border: 1px solid var(--settings-line);
+  border-radius: 10px 10px 0 0;
+  background: var(--settings-control);
+  color: var(--brass);
+  opacity: .68;
+  font: inherit;
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: .02em;
+  padding: .55rem .5rem;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, opacity .15s ease;
+}
+#settingsPanel .settingsTab:hover { opacity: .85; background: var(--settings-control-hover); }
+#settingsPanel .settingsTab[aria-selected='true'] {
+  opacity: 1;
+  background: var(--settings-surface);
+  border-bottom-color: var(--settings-surface);
+}
+
 #settingsPanel .settingsBody { padding: .9rem 1.25rem 1rem; }
-#settingsPanel .settingsBody > section {
+#settingsPanel .settingsTabPanel > section {
   margin: 0 0 1rem;
   padding: 0 0 .9rem;
   border-bottom: 1px solid var(--settings-line);
 }
-#settingsPanel .settingsBody > section:last-child { margin: 0; padding: 0; border: 0; }
+#settingsPanel .settingsTabPanel > section:last-child { margin: 0; padding: 0; border: 0; }
 #settingsPanel h3 {
   margin: 0 0 .45rem;
   font-size: .86rem;
@@ -1430,8 +1480,6 @@ button:focus-visible, select:focus-visible, input:focus-visible {
 #settingsPanel .layoutSegments button { display: grid; justify-items: center; align-content: center; gap: .12rem; font-size: .71rem; min-height: 44px; }
 #settingsPanel .layoutSegments svg { width: 32px; height: 21px; }
 #settingsPanel .portraitFallback { gap: .4rem; min-height: 0; }
-#settingsPanel .settingsDefaults { padding-bottom: .8rem; }
-#settingsPanel #saveDefaultsButton,
 #settingsPanel #installButton,
 #settingsPanel #checkForUpdatesButton,
 #settingsPanel #updateNowButton,
@@ -1442,7 +1490,6 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   font-weight: 600;
   line-height: 1.25;
 }
-#settingsPanel #saveDefaultsButton { width: 100%; color: #18262c; }
 #settingsPanel #installButton,
 #settingsPanel #checkForUpdatesButton,
 #settingsPanel #copyBugReportButton {
