@@ -635,7 +635,7 @@ html, body {
      itself in whatever space is left above its own label - independent of font-size. */
   #undoButton .icon, #hintButton .icon {
     position: absolute;
-    inset: 0 0 0.45em 0;
+    inset: 0 0 0.3em 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -660,15 +660,24 @@ html, body {
   text-transform: uppercase;
 }
 
-/* The svg itself is sized in em off of this span's own font-size, so this is what actually
-   controls the icon's size relative to the button. */
+/* font-size is what actually controls the icon's size relative to the button (the svg below
+   is sized in em off of it). min-height restores the box footprint a forced-square svg used
+   to take up, now that the svg itself renders at its own true, shorter aspect ratio instead -
+   otherwise Undo's label would drift up off of Hint's now that its icon is shorter. */
 #undoButton .icon {
   font-size: 1.2em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0.83em;
 }
 
+/* height left to the svg's own aspect ratio (viewBox is 21.1x11, see index.html) rather than
+   forced to match width - a forced square letterboxes this wide, short glyph, leaving real
+   empty space above and below it inside its own icon box that reads as extra gap to the
+   label beneath. */
 #undoButton .icon svg {
   width: 1em;
-  height: 1em;
   display: block;
 }
 

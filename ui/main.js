@@ -1857,6 +1857,11 @@ function renderCompletedRow() {
   }
 }
 
+// Settles from the fresh-moment "You win!" to the past-tense "You won!" after it's been
+// sitting on screen a while untouched - cleared the instant the game stops being won (Undo
+// back out of the final move, or a new deal), so it never fires against a later win.
+let wonStatusSettleTimeout = null;
+
 // Returns whether the game is stuck - render() uses this to decide whether to actively offer
 // a restart, beyond just this passive status text. "Stuck" means no PRODUCTIVE move is
 // reachable, not just "no legal move exists" - see hasProductiveMoveAvailable for why those
@@ -1864,9 +1869,22 @@ function renderCompletedRow() {
 // shuffling between two queens, is just as stuck even though legalMoves(gameState) isn't empty).
 function renderStatus() {
   if (isWon(gameState)) {
-    statusEl.textContent = 'You win!';
+    if (!wonStatusSettleTimeout) {
+      statusEl.textContent = 'You win!';
+      wonStatusSettleTimeout = setTimeout(() => {
+        wonStatusSettleTimeout = null;
+        if (isWon(gameState)) statusEl.textContent = 'You won!';
+      }, 60000);
+      // Node has no window to close, so an un-ref'd timer is the only thing that would
+      // otherwise keep a test run alive for the full minute (browsers ignore unref entirely).
+      wonStatusSettleTimeout.unref?.();
+    }
     statusEl.className = 'status won';
     return false;
+  }
+  if (wonStatusSettleTimeout) {
+    clearTimeout(wonStatusSettleTimeout);
+    wonStatusSettleTimeout = null;
   }
   if (!hasProductiveMoveAvailable(gameState)) {
     statusEl.textContent = 'No more productive moves or deals available. Undo or restart to keep going.';
